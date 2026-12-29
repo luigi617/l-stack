@@ -31,11 +31,9 @@ description: Implement a feature or change in code — understand the requiremen
 6. **Verify.** Build, full relevant test suite, lint/type-check. If it's runnable
    (CLI, service, UI), exercise it for real once.
 7. **Review → fix loop.** Repeat until a review round comes back clean:
-   1. **Review with a fresh subagent.** Start a new subagent every round so it isn't
-      biased by earlier rounds. Tell it to follow the `review` skill, and give it the
-      requirement, the diff, and the repo path. Don't give it your own opinion of the
-      code. If the harness has no subagents, do the review yourself following the
-      `review` skill, as if you'd never seen the code.
+   1. **Review.** Run the `review` skill on the current diff, giving it the
+      requirement. The skill starts a fresh subagent for every review, so each round
+      gets an unbiased reviewer.
    2. **Triage.** Fix every finding the review reports. If you think a finding is
       wrong, check it against the code; only skip it if you can show why, and note
       the reason.

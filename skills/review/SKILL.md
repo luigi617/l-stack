@@ -9,6 +9,21 @@ description: Review code changes or documents and report concrete, prioritized f
 
 Goal: findings the author should act on, ranked by severity. Not a rewrite.
 
+## Run it in a fresh subagent
+
+Every review runs in its own new subagent, so it isn't biased by the conversation
+that produced the change.
+
+- **If you are the main agent:** start a new subagent for this review. Tell it to
+  follow this skill's Steps and Output, and give it the target (diff, PR/CR, branch,
+  file, or doc), the repo path, and the stated intent or requirement. Don't give it
+  your own opinion of the change. Never reuse a subagent from an earlier review.
+  When it returns, relay its findings to the user as-is; don't filter or soften them.
+- **If you are already the review subagent:** do the review yourself following the
+  Steps below; don't start another subagent.
+- **If the harness has no subagents:** do the review yourself following the Steps
+  below, as if you'd never seen the change.
+
 ## Steps
 
 1. **Get the target and context.**

@@ -5,7 +5,7 @@ description: Write or rewrite documentation — READMEs, design docs, how-tos, r
 
 # write — clear, accurate docs
 
-> **Follow `~/l-stack/rules/personal.md` throughout this skill.** Read it first if it isn't already in context; where it conflicts with the steps below, `personal.md` wins.
+> **Follow `~/l-stack/rules/personal.md` and `~/l-stack/rules/universal.md` throughout this skill.** Read them first if they aren't already in context; where they conflict with the steps below, they win.
 
 ## Steps
 

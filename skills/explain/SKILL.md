@@ -5,7 +5,7 @@ description: Explain code or documents clearly — what it does, how it works, a
 
 # explain — make code and docs understandable
 
-> **Follow `~/l-stack/rules/personal.md` throughout this skill.** Read it first if it isn't already in context; where it conflicts with the steps below, `personal.md` wins.
+> **Follow `~/l-stack/rules/personal.md` and `~/l-stack/rules/universal.md` throughout this skill.** Read them first if they aren't already in context; where they conflict with the steps below, they win.
 
 Read before you explain. Every claim should trace to something you actually read;
 cite it as `path:line` (code) or section heading (docs).

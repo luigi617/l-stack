@@ -5,7 +5,7 @@ description: Fix a bug test-first — reproduce it with a failing test, then mak
 
 # tdd — test-driven bug fix
 
-> **Follow `~/l-stack/rules/personal.md` throughout this skill.** Read it first if it isn't already in context; where it conflicts with the steps below, `personal.md` wins.
+> **Follow `~/l-stack/rules/personal.md` and `~/l-stack/rules/universal.md` throughout this skill.** Read them first if they aren't already in context; where they conflict with the steps below, they win.
 
 Never change production code before a test reproduces the bug.
 
@@ -29,8 +29,8 @@ Never change production code before a test reproduces the bug.
    refactors; note them for later instead.
 6. **Verify.**
    - Re-run the new test → passes.
-   - Run the full test suite for the affected package/module → no new failures.
-   - Run the build / lint if the project has one.
+   - Run `l-stack-verify` (build, typecheck, lint, full tests; prints only a summary
+     and failing lines) → no new failures.
 7. **Check for siblings.** Search for the same pattern elsewhere; report other
    occurrences (fix only if in scope).
 

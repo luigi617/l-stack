@@ -5,7 +5,7 @@ description: Deep, multi-source research on a question — plan sub-questions, s
 
 # research — deep research
 
-> **Follow `~/l-stack/rules/personal.md` throughout this skill.** Read it first if it isn't already in context; where it conflicts with the steps below, `personal.md` wins.
+> **Follow `~/l-stack/rules/personal.md` and `~/l-stack/rules/universal.md` throughout this skill.** Read them first if they aren't already in context; where they conflict with the steps below, they win.
 
 Goal: an answer you can defend, where every key claim traces to a source.
 

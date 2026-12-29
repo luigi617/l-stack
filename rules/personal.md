@@ -1,5 +1,17 @@
 # Personal preferences
 
+## Code style
+- Make code self-explanatory through clear names and structure rather than relying on comments.
+
 ## Code comments
-- A comment must not exceed 3 lines.
+- Be concise.
+- A comment must not exceed 3 lines (blank comment lines and `/*`, `*/` delimiter lines don't count).
 - No comments at the top of a file (no file headers, banners, or file-level docstrings).
+
+## Commit messages
+- Be concise.
+
+## PR/CR descriptions
+- Follow the repo's PR/CR template if it has one (e.g. `.github/pull_request_template.md`).
+- Use simple language and keep it short.
+- Show the change instead of describing it: before vs. after, command or workflow output, screenshots.

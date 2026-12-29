@@ -5,7 +5,7 @@ description: Take finished code changes to a reviewable, mergeable state — ver
 
 # ship — get code changes out the door
 
-> **Follow `~/l-stack/rules/personal.md` throughout this skill.** Read it first if it isn't already in context; where it conflicts with the steps below, `personal.md` wins.
+> **Follow `~/l-stack/rules/personal.md` and `~/l-stack/rules/universal.md` throughout this skill.** Read them first if they aren't already in context; where they conflict with the steps below, they win.
 
 Shipping is outward-facing. Confirm with the user before pushing or creating a
 PR/CR unless they already said to in this request.
@@ -15,8 +15,8 @@ PR/CR unless they already said to in this request.
 1. **Survey the change.** `git status`, `git diff` (staged + unstaged), current branch,
    upstream. Make sure you know every file that's about to go out.
 2. **Pre-flight checks** — stop and report if any fail:
-   - Build passes; full test suite for affected packages passes.
-   - Lint / format / type-check per project config.
+   - `l-stack-verify` passes (build, typecheck, lint, tests).
+   - `l-stack-comment-lint` reports nothing (comment rules from `personal.md`).
    - No secrets, credentials, `.env`, large binaries, or debug leftovers
      (`console.log`, `print`, `TODO remove`, commented-out blocks) in the diff.
    - No unrelated changes mixed in — split them out or ask.
@@ -43,12 +43,15 @@ PR/CR unless they already said to in this request.
      - **Breaking change:** add `!` before the colon (`feat(api)!: drop v1 endpoints`)
        and/or a `BREAKING CHANGE: <what breaks and how to migrate>` footer (a MAJOR bump).
      - If a change fits more than one type, split it into separate commits.
+   - Check the message with `l-stack-commit-lint -m "<message>"` before committing;
+     fix it until it passes.
    - One logical change per commit; squash fixup noise.
 5. **Publish** (after confirmation):
    - Detect the review system from the remote / repo: GitHub → `gh pr create`;
      Amazon/Brazil → `cr` (CRUX); otherwise push and give the user the URL.
-   - Description: what changed, why, how it was tested, risks/rollout notes,
-     linked issue/ticket.
+   - Description: follow the repo's PR/CR template if there is one. Keep it short and
+     in simple language. Show the change instead of describing it (before vs. after,
+     command or test output), and link the issue/ticket.
 6. **Post-publish.** Check CI status if available and report it.
 
 ## Report

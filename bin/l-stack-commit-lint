@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+import argparse
+import re
+import sys
+
+TYPES = ["feat", "fix", "build", "chore", "ci", "docs", "perf", "refactor", "revert", "style", "test"]
+MAX_HEADER = 72
+HEADER = re.compile(r"^(?P<type>[A-Za-z]+)(?:\((?P<scope>[^()]*)\))?(?P<bang>!)?: (?P<desc>\S.*)$")
+EXEMPT = re.compile(r"^(Merge |fixup! |squash! |amend! |Revert \")")
+SCISSORS = "# ------------------------ >8 ------------------------"
+
+
+def clean(message, strip_comments):
+    message = message.split(SCISSORS, 1)[0]
+    lines = [ln.rstrip() for ln in message.splitlines() if not (strip_comments and ln.startswith("#"))]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def check(message, strip_comments=True):
+    lines = clean(message, strip_comments)
+    if not lines:
+        return ["commit message is empty"]
+    header = lines[0]
+    if EXEMPT.match(header):
+        return []
+    m = HEADER.match(header)
+    if not m:
+        return [f"header must look like '<type>[(scope)][!]: <description>', got: {header!r}"]
+    errors = []
+    if m["type"] not in TYPES:
+        errors.append(f"type {m['type']!r} must be one of: {', '.join(TYPES)}")
+    if m["scope"] is not None and not re.fullmatch(r"[\w./@,-]+", m["scope"]):
+        errors.append(f"scope {m['scope']!r} must be a non-empty word like 'parser' or 'api/v2'")
+    desc = m["desc"]
+    if not desc.strip():
+        errors.append("description after ': ' is empty")
+    else:
+        if desc[0].isupper() and not re.match(r"[A-Z0-9]{2,}", desc):
+            errors.append(f"description must start lowercase: {desc!r}")
+        if desc.endswith("."):
+            errors.append("description must not end with a period")
+    if len(header) > MAX_HEADER:
+        errors.append(f"header is {len(header)} chars (max {MAX_HEADER})")
+    if len(lines) > 1 and lines[1]:
+        errors.append("line 2 must be blank (separate header from body)")
+    for ln in lines[1:]:
+        footer_like = re.match(r"^BREAKING[ -]CHANGE\b", ln) or re.match(r"^breaking[ -]change\s*:", ln, re.I)
+        if footer_like and not re.match(r"^BREAKING[ -]CHANGE: \S", ln):
+            errors.append(f"breaking-change footer must be 'BREAKING CHANGE: <description>', got: {ln!r}")
+    return errors
+
+
+def main():
+    p = argparse.ArgumentParser(
+        prog="l-stack-commit-lint",
+        description="Check a commit message against Conventional Commits 1.0.0 "
+                    "(https://www.conventionalcommits.org/en/v1.0.0/). Works as a git commit-msg hook.",
+    )
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("file", nargs="?", help="file containing the message (e.g. .git/COMMIT_EDITMSG)")
+    src.add_argument("-m", "--message", help="message text")
+    args = p.parse_args()
+    if args.message is not None:
+        message = args.message
+    else:
+        try:
+            with open(args.file, encoding="utf-8", errors="replace") as f:
+                message = f.read()
+        except OSError as e:
+            print(f"l-stack-commit-lint: cannot read {args.file}: {e.strerror}", file=sys.stderr)
+            return 2
+    errors = check(message, strip_comments=args.message is None)
+    if errors:
+        print("Commit message does not follow Conventional Commits:", file=sys.stderr)
+        for e in errors:
+            print(f"  - {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

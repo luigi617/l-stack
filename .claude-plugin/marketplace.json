@@ -1,0 +1,11 @@
+{
+  "name": "l-stack",
+  "owner": { "name": "luigi617" },
+  "plugins": [
+    {
+      "name": "l-stack",
+      "source": "./",
+      "description": "Personal skills (tdd, ship, explain, implement, review, write, research) and the scripts they call."
+    }
+  ]
+}

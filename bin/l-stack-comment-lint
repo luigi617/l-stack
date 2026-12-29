@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+import argparse
+import ast
+import codecs
+import io
+import os
+import re
+import subprocess
+import sys
+import tokenize
+
+MAX_LINES = 3
+
+SYNTAX = {
+    "hash": (["#"], []),
+    "slash": (["//"], [("/*", "*/")]),
+    "php": (["//", "#"], [("/*", "*/")]),
+    "css": ([], [("/*", "*/")]),
+    "sql": (["--"], [("/*", "*/")]),
+    "lua": (["--"], [("--[[", "]]")]),
+    "haskell": (["--"], [("{-", "-}")]),
+}
+
+EXTENSIONS = {
+    "python": ".py .pyi",
+    "hash": ".sh .bash .zsh .ksh .rb .pl .pm .yaml .yml .toml .r .tf .cmake .mk .ps1 .nix .cfg .conf",
+    "slash": ".js .jsx .mjs .cjs .ts .tsx .mts .cts .java .kt .kts .go .rs .c .h .cc .cpp .cxx "
+             ".hpp .hh .cs .swift .scala .dart .groovy .gradle .proto .scss .less .jsonc .zig .sol",
+    "php": ".php",
+    "css": ".css",
+    "sql": ".sql",
+    "lua": ".lua",
+    "haskell": ".hs",
+}
+EXT_LANG = {ext: lang for lang, exts in EXTENSIONS.items() for ext in exts.split()}
+NAME_LANG = {"Makefile": "hash", "makefile": "hash", "GNUmakefile": "hash", "Dockerfile": "hash",
+             "Containerfile": "hash", "Rakefile": "hash", "Gemfile": "hash", "BUILD": "hash",
+             "WORKSPACE": "hash", "CMakeLists.txt": "hash", "Jenkinsfile": "slash"}
+
+SHELL_HEREDOC = {".sh", ".bash", ".zsh", ".ksh", "Dockerfile", "Containerfile"}
+TIGHT_HEREDOC = {".rb", ".pl", ".pm", "Rakefile", "Gemfile"}
+
+DIRECTIVE = re.compile(
+    r"^(-\*-|coding[:=]|vim?:|type:|noqa|pylint:|mypy:|pyright:|ruff:|fmt:|isort:|shellcheck\s|"
+    r"eslint|global\s|@ts-|prettier-ignore|go:|\+build|nolint|NOLINT|frozen_string_literal|"
+    r"clang-format|@flow|@jsx|jshint|istanbul ignore|c8 ignore|biome-ignore|rubocop:|swiftlint:|"
+    r"syntax=|escape=|swift-tools-version|<reference|<amd-|cloud-config|yaml-language-server:|"
+    r"(en)?coding[:=]|typed:)"
+)
+GENERATED = re.compile(r"DO NOT EDIT|@generated")
+OPT_OUT_FILE = ".l-stack-no-comment-lint"
+ARITHMETIC = re.compile(r"\$?\(\(.*?\)\)")
+QUOTED = re.compile(r"(<<[-~]?\s*)?('[^']*'|\"(?:\\.|[^\"\\])*\")")
+HEREDOC_SPACED = re.compile(r"(?<![<\d$])<<[-~]?\s*(?:'(\w+)'|\"(\w+)\"|\\?([A-Za-z_]\w*))")
+HEREDOC_TIGHT = re.compile(r"(?<![<\d$])(?:<<~(\w+)|<<[-~]?(?:'(\w+)'|\"(\w+)\"|([A-Z_][A-Z0-9_]*)))")
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+GIT_DIFF = ["-c", "core.quotePath=false", "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv",
+            "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0"]
+
+
+class Comment:
+    def __init__(self, start, end, text_lines):
+        self.start, self.end, self.text_lines = start, end, text_lines
+
+
+def detect_lang(path, text):
+    base = os.path.basename(path)
+    ext = os.path.splitext(base)[1].lower()
+    if base.startswith(("Dockerfile.", "Containerfile.")):
+        base = base.split(".", 1)[0]
+    if base in NAME_LANG:
+        lang, key = NAME_LANG[base], base
+    elif ext in EXT_LANG:
+        lang, key = EXT_LANG[ext], ext
+    else:
+        lang, key = shebang_lang(text.split("\n", 1)[0])
+    if key in SHELL_HEREDOC:
+        heredoc = HEREDOC_SPACED
+    elif key in TIGHT_HEREDOC:
+        heredoc = HEREDOC_TIGHT
+    else:
+        heredoc = None
+    return lang, heredoc
+
+
+def shebang_lang(first):
+    if not first.startswith("#!"):
+        return None, None
+    if "python" in first:
+        return "python", None
+    if re.search(r"\b(ba|z|k|da)?sh\b", first):
+        return "hash", ".sh"
+    if re.search(r"\b(node|deno|bun)\b", first):
+        return "slash", None
+    if re.search(r"\b(ruby|perl)\b", first):
+        return "hash", ".rb"
+    return None, None
+
+
+def is_directive(body):
+    return bool(DIRECTIVE.match(body.strip()))
+
+
+def strip_markers(stripped, markers):
+    for m in markers:
+        stripped = stripped.replace(m, "")
+    return stripped.strip(" *\t")
+
+
+def drop_strings(match):
+    return match.group(0) if match.group(1) else ""
+
+
+def heredoc_tag(raw, pattern):
+    line = QUOTED.sub(drop_strings, ARITHMETIC.sub("", raw))
+    m = pattern.search(line)
+    return next((g for g in m.groups() if g), None) if m else None
+
+
+def scan_generic(lines, lang, heredoc_pattern):
+    prefixes, pairs = SYNTAX[lang]
+    markers = prefixes + [o for o, _ in pairs] + [c for _, c in pairs]
+    comments, skip = [], set()
+    group = block = heredoc = None
+
+    def close(c):
+        n = sum(1 for raw in c["lines"] if strip_markers(raw.strip(), markers))
+        comments.append(Comment(c["start"], c["end"], n))
+
+    for i, raw in enumerate(lines, 1):
+        s = raw.strip()
+        if heredoc:
+            if s == heredoc:
+                heredoc = None
+            continue
+        if block:
+            block["end"] = i
+            block["lines"].append(raw)
+            if block["close"] in raw:
+                close(block)
+                block = None
+            continue
+        if i == 1 and (s.startswith("#!") or (lang == "php" and s.startswith("<?php"))):
+            skip.add(i)
+            continue
+        opener = next(((o, c) for o, c in pairs if s.startswith(o)), None)
+        if opener:
+            if group:
+                close(group)
+                group = None
+            o, c = opener
+            rest = s[len(o):]
+            if c in rest:
+                if lang == "haskell" and rest.startswith("#") or is_directive(rest.split(c, 1)[0].lstrip("*!")):
+                    skip.add(i)
+                else:
+                    close({"start": i, "end": i, "lines": [raw]})
+            else:
+                block = {"start": i, "end": i, "lines": [raw], "close": c}
+            continue
+        prefix = next((p for p in prefixes if s.startswith(p)), None)
+        if prefix and not (lang == "php" and s.startswith("#[")):
+            if is_directive(s[len(prefix):].lstrip("/!")):
+                skip.add(i)
+                if group:
+                    close(group)
+                    group = None
+            elif group and group["end"] == i - 1:
+                group["end"] = i
+                group["lines"].append(raw)
+            else:
+                if group:
+                    close(group)
+                group = {"start": i, "end": i, "lines": [raw]}
+            continue
+        if group:
+            close(group)
+            group = None
+        if heredoc_pattern:
+            heredoc = heredoc_tag(raw, heredoc_pattern)
+    if group:
+        close(group)
+    if block:
+        close(block)
+    return comments, skip
+
+
+def scan_python(text, lines):
+    comments, skip = [], set()
+    group = None
+
+    def close(g):
+        comments.append(Comment(*g))
+
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        return scan_generic(lines, "hash", None)
+    for tok in tokens:
+        if tok.type != tokenize.COMMENT or not tok.line.strip().startswith("#"):
+            continue
+        line = tok.start[0]
+        if (line == 1 and tok.string.startswith("#!")) or is_directive(tok.string[1:]):
+            skip.add(line)
+            if group:
+                close(group)
+                group = None
+            continue
+        has_text = 1 if tok.string.lstrip("#").strip() else 0
+        if group and group[1] == line - 1:
+            group = (group[0], line, group[2] + has_text)
+        else:
+            if group:
+                close(group)
+            group = (line, line, has_text)
+    if group:
+        close(group)
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return comments, skip
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        body = node.body
+        if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
+                and isinstance(body[0].value.value, str):
+            doc = body[0]
+            n = sum(1 for ln in doc.value.value.split("\n") if ln.strip())
+            comments.append(Comment(doc.lineno, doc.end_lineno, n))
+    return comments, skip
+
+
+def find_violations(path, text):
+    lang, heredoc = detect_lang(path, text)
+    if not lang or GENERATED.search("\n".join(text.split("\n", 5)[:5])):
+        return []
+    lines = text.split("\n")
+    if lang == "python":
+        comments, skip = scan_python(text, lines)
+    else:
+        comments, skip = scan_generic(lines, lang, heredoc)
+    covered = set(skip)
+    for c in comments:
+        covered.update(range(c.start, c.end + 1))
+    first_code = next((i for i, ln in enumerate(lines, 1) if ln.strip() and i not in covered), len(lines) + 1)
+    out = []
+    for c in sorted(comments, key=lambda c: c.start):
+        span = (c.start, c.end)
+        if c.start < first_code:
+            out.append((span, c.start, "comment at top of file"))
+        if c.text_lines > MAX_LINES:
+            out.append((span, c.start, f"comment is {c.text_lines} lines (max {MAX_LINES})"))
+    return out
+
+
+def git(args, cwd):
+    try:
+        r = subprocess.run(["git", *args], cwd=cwd, capture_output=True)
+    except OSError:
+        return None
+    return r.stdout.decode("utf-8", errors="replace") if r.returncode == 0 else None
+
+
+def repo_root(real_path):
+    out = git(["rev-parse", "--show-toplevel"], os.path.dirname(real_path))
+    return os.path.realpath(out.strip()) if out else None
+
+
+def parse_diff(diff):
+    changed, current = {}, None
+    for ln in diff.split("\n"):
+        if ln.startswith("+++ "):
+            target = ln[4:].rstrip("\t")
+            if target.startswith('"') and target.endswith('"'):
+                raw = codecs.escape_decode(target[1:-1].encode("utf-8"))[0]
+                target = raw.decode("utf-8", errors="replace")
+            current = None if target == "/dev/null" else changed.setdefault(target[2:], set())
+            continue
+        m = HUNK.match(ln)
+        if m and current is not None:
+            start, count = int(m.group(1)), int(m.group(2) or 1)
+            current.update(range(start, start + count))
+    return changed
+
+
+class Repo:
+    def __init__(self, root):
+        self.root = root
+        self.has_head = git(["rev-parse", "--verify", "-q", "HEAD"], root) is not None
+        self.changed = parse_diff(git(GIT_DIFF + ["HEAD"], root) or "") if self.has_head else {}
+
+    def lines_for(self, rel):
+        if not self.has_head:
+            return None
+        if rel in self.changed:
+            return self.changed[rel]
+        tracked = git(["ls-files", "--error-unmatch", "--", rel], self.root) is not None
+        return set() if tracked else None
+
+
+def read_text(path):
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if b"\0" in data[:8192]:
+        return None
+    text = data.decode("utf-8", errors="replace")
+    return text[1:] if text.startswith("\ufeff") else text
+
+
+def display(path):
+    rel = os.path.relpath(path)
+    return os.path.abspath(path) if rel.startswith("..") else rel
+
+
+def lint(files, check_all):
+    results, repos = [], {}
+    for path in files:
+        real = os.path.realpath(path)
+        if not os.path.isfile(real):
+            continue
+        root = repo_root(real)
+        if root and os.path.exists(os.path.join(root, OPT_OUT_FILE)):
+            continue
+        text = read_text(real)
+        violations = find_violations(real, text) if text is not None else []
+        if not violations:
+            continue
+        changed = None
+        if not check_all and root:
+            if root not in repos:
+                repos[root] = Repo(root)
+            changed = repos[root].lines_for(os.path.relpath(real, root))
+        for (start, end), line, msg in violations:
+            if changed is None or any(n in changed for n in range(start, end + 1)):
+                results.append(f"{display(path)}:{line}: {msg}")
+    return results
+
+
+def changed_files():
+    out = git(["rev-parse", "--show-toplevel"], ".")
+    if not out:
+        return []
+    root = out.strip()
+    has_head = git(["rev-parse", "--verify", "-q", "HEAD"], root) is not None
+    base = ["diff", "HEAD"] if has_head else ["diff", "--cached"]
+    names = git(base + ["--name-only", "-z", "--diff-filter=ACMR"], root) or ""
+    names += git(["ls-files", "-z", "--others", "--exclude-standard"], root) or ""
+    return [os.path.join(root, n) for n in dict.fromkeys(names.split("\0")) if n]
+
+
+def main():
+    p = argparse.ArgumentParser(
+        prog="l-stack-comment-lint",
+        description="Flag comments longer than 3 lines and comments at the top of a file. "
+                    "By default only comments touching lines changed since HEAD are reported. "
+                    "Files marked 'DO NOT EDIT' or '@generated' are skipped, and so are repos "
+                    f"with a {OPT_OUT_FILE} file at their root.",
+    )
+    p.add_argument("files", nargs="*", help="files to check (default: files changed in the current git repo)")
+    p.add_argument("--all", action="store_true", help="check every comment, not just changed ones")
+    args = p.parse_args()
+    results = lint(args.files or changed_files(), args.all)
+    if results:
+        print("\n".join(results))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

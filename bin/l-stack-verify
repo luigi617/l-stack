@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+STEP_ORDER = ["build", "typecheck", "lint", "test"]
+OVERRIDE_FILE = ".l-stack-verify"
+ERROR_LINE = re.compile(r"error|fail|exception|traceback|assert|panic|undefined|not found|cannot", re.I)
+
+
+def have(tool):
+    return shutil.which(tool) is not None
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def from_override(root):
+    path = os.path.join(root, OVERRIDE_FILE)
+    if not os.path.isfile(path):
+        return None
+    steps = []
+    for ln in read(path).splitlines():
+        ln = ln.strip()
+        if ln and not ln.startswith("#") and ":" in ln:
+            name, cmd = ln.split(":", 1)
+            steps.append((name.strip(), cmd.strip(), OVERRIDE_FILE))
+    return steps
+
+
+def from_brazil(root):
+    if os.path.isfile(os.path.join(root, "Config")) and have("brazil-build"):
+        return [("build", "brazil-build release", "Brazil Config (build + tests + checks)")]
+    return None
+
+
+def from_make(root):
+    text = read(os.path.join(root, "Makefile")) or read(os.path.join(root, "makefile"))
+    targets = set(re.findall(r"^([A-Za-z][\w-]*)\s*:(?!=)", text, re.M))
+    mapping = [("build", "build"), ("typecheck", "typecheck"), ("lint", "lint"), ("lint", "check"), ("test", "test")]
+    steps, used = [], set()
+    for step, target in mapping:
+        if target in targets and step not in used:
+            steps.append((step, f"make {target}", "Makefile"))
+            used.add(step)
+    return steps or None
+
+
+def node_steps(root):
+    pkg = os.path.join(root, "package.json")
+    if not os.path.isfile(pkg):
+        return []
+    try:
+        scripts = json.loads(read(pkg)).get("scripts") or {}
+    except (ValueError, AttributeError):
+        return []
+    if not isinstance(scripts, dict):
+        return []
+    pm = next((m for f, m in [("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lockb", "bun"),
+                              ("bun.lock", "bun")] if os.path.exists(os.path.join(root, f))), "npm")
+    steps = []
+    for step, names in [("build", ["build"]), ("typecheck", ["typecheck", "type-check", "tsc"]),
+                        ("lint", ["lint"]), ("test", ["test"])]:
+        name = next((n for n in names if n in scripts), None)
+        if name and not (name == "test" and "no test specified" in scripts[name]):
+            steps.append((step, f"{pm} run {name}", "package.json"))
+    return steps
+
+
+def rust_steps(root):
+    if not os.path.isfile(os.path.join(root, "Cargo.toml")):
+        return []
+    steps = [("build", "cargo build --all-targets", "Cargo.toml")]
+    if have("cargo") and subprocess.run(["cargo", "clippy", "--version"], capture_output=True).returncode == 0:
+        steps.append(("lint", "cargo clippy --all-targets -- -D warnings", "Cargo.toml"))
+    steps.append(("test", "cargo test", "Cargo.toml"))
+    return steps
+
+
+def go_steps(root):
+    if not os.path.isfile(os.path.join(root, "go.mod")):
+        return []
+    return [("build", "go build ./...", "go.mod"), ("lint", "go vet ./...", "go.mod"), ("test", "go test ./...", "go.mod")]
+
+
+def python_steps(root):
+    markers = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"]
+    if not any(os.path.isfile(os.path.join(root, m)) for m in markers):
+        return []
+    pyproject = read(os.path.join(root, "pyproject.toml"))
+    prefix = "uv run " if os.path.isfile(os.path.join(root, "uv.lock")) and have("uv") else ""
+    steps = []
+    exists = lambda name: os.path.isfile(os.path.join(root, name))
+    ruff_configured = "[tool.ruff" in pyproject or exists("ruff.toml") or exists(".ruff.toml")
+    flake8_configured = exists(".flake8") or any(
+        "[flake8]" in read(os.path.join(root, f)) for f in ("setup.cfg", "tox.ini"))
+    if ruff_configured and (have("ruff") or prefix):
+        steps.append(("lint", f"{prefix}ruff check .", "ruff config"))
+    elif flake8_configured and (have("flake8") or prefix):
+        steps.append(("lint", f"{prefix}flake8", "flake8 config"))
+    if ("[tool.mypy" in pyproject or os.path.isfile(os.path.join(root, "mypy.ini"))) and (have("mypy") or prefix):
+        steps.append(("typecheck", f"{prefix}mypy .", "mypy config"))
+    has_tests = os.path.isdir(os.path.join(root, "tests")) or os.path.isdir(os.path.join(root, "test")) \
+        or "[tool.pytest" in pyproject or os.path.isfile(os.path.join(root, "pytest.ini"))
+    if has_tests and (have("pytest") or prefix):
+        steps.append(("test", f"{prefix}pytest -q", "pytest"))
+    return steps
+
+
+def jvm_steps(root):
+    if os.path.isfile(os.path.join(root, "gradlew")):
+        return [("build", "./gradlew build", "Gradle (build + tests)")]
+    if os.path.isfile(os.path.join(root, "pom.xml")) and have("mvn"):
+        return [("build", "mvn -q -B verify", "Maven (build + tests)")]
+    return []
+
+
+def detect(root):
+    for finder in (from_override, from_brazil, from_make):
+        steps = finder(root)
+        if steps:
+            return steps
+    steps = []
+    for finder in (node_steps, rust_steps, go_steps, python_steps, jvm_steps):
+        steps.extend(finder(root))
+    rank = {s: i for i, s in enumerate(STEP_ORDER)}
+    return sorted(steps, key=lambda s: rank.get(s[0], len(STEP_ORDER)))
+
+
+def find_root(start):
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=start, capture_output=True, text=True)
+    top = os.path.realpath(r.stdout.strip()) if r.returncode == 0 else None
+    d = start
+    while True:
+        if detect(d):
+            return d
+        parent = os.path.dirname(d)
+        if not top or os.path.realpath(d) == top or parent == d:
+            return start
+        d = parent
+
+
+def excerpt(log_path, limit):
+    lines = read(log_path).splitlines()
+    hits = [ln for ln in lines if ERROR_LINE.search(ln)]
+    chosen = hits[-limit:] if hits else lines[-limit:]
+    return [ln[:300] for ln in chosen]
+
+
+def run_step(index, name, cmd, root, log_dir, timeout):
+    safe_name = re.sub(r"[^\w.-]", "_", name)
+    log_path = os.path.join(log_dir, f"{index:02d}-{safe_name}.log")
+    env = {**os.environ, "CI": "1"}
+    start = time.time()
+    with open(log_path, "w") as log:
+        log.write(f"$ {cmd}\n")
+        log.flush()
+        proc = subprocess.Popen(cmd, shell=True, cwd=root, stdout=log, stderr=subprocess.STDOUT,
+                                env=env, start_new_session=True)
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            log.write(f"\n[l-stack-verify] timed out after {timeout}s\n")
+            code = 124
+        except KeyboardInterrupt:
+            os.killpg(proc.pid, signal.SIGKILL)
+            raise
+    return code, time.time() - start, log_path
+
+
+def main():
+    p = argparse.ArgumentParser(
+        prog="l-stack-verify",
+        description="Detect and run the project's build, typecheck, lint, and test commands. "
+                    "Full output goes to log files; only a short summary is printed. "
+                    f"Put 'step: command' lines in {OVERRIDE_FILE} at the project root to override detection.",
+    )
+    p.add_argument("path", nargs="?", default=".", help="project directory (default: current directory)")
+    p.add_argument("--steps", help="comma-separated subset to run, e.g. build,test")
+    p.add_argument("--dry-run", action="store_true", help="print detected commands without running them")
+    p.add_argument("--timeout", type=int, default=1800, help="seconds per step (default 1800)")
+    p.add_argument("--excerpt", type=int, default=30, help="log lines to show for a failed step (default 30)")
+    args = p.parse_args()
+
+    if not os.path.isdir(args.path):
+        print(f"verify: not a directory: {args.path}")
+        return 2
+    root = find_root(os.path.abspath(args.path))
+    steps = detect(root)
+    if steps and args.steps:
+        wanted = {s.strip() for s in args.steps.split(",")}
+        detected = ", ".join(dict.fromkeys(s[0] for s in steps))
+        steps = [s for s in steps if s[0] in wanted]
+        if not steps:
+            print(f"verify: none of the requested steps ({args.steps}) exist; detected: {detected}")
+            return 2
+    if not steps:
+        print(f"verify: no build/lint/test commands detected in {root}")
+        print(f"add a {OVERRIDE_FILE} file with lines like 'test: make test' to define them")
+        return 2
+
+    print(f"verify: {root}")
+    if args.dry_run:
+        for name, cmd, source in steps:
+            print(f"  {name:<9} {cmd}   [{source}]")
+        return 0
+
+    log_dir = tempfile.mkdtemp(prefix=f"l-stack-verify-{os.path.basename(root)}-")
+    passed = failed = skipped = 0
+    build_failed = False
+    for index, (name, cmd, _) in enumerate(steps, 1):
+        if build_failed:
+            print(f"  SKIP {name:<9} (build failed)")
+            skipped += 1
+            continue
+        code, secs, log_path = run_step(index, name, cmd, root, log_dir, args.timeout)
+        if code == 0:
+            print(f"  PASS {name:<9} {secs:6.1f}s  {cmd}")
+            passed += 1
+            continue
+        failed += 1
+        build_failed = name == "build"
+        print(f"  FAIL {name:<9} {secs:6.1f}s  {cmd}  (exit {code})")
+        print(f"       log: {log_path}")
+        for ln in excerpt(log_path, args.excerpt):
+            print(f"       | {ln}")
+    print(f"verify: {passed} passed, {failed} failed, {skipped} skipped  (logs: {log_dir})")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

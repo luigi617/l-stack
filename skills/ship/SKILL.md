@@ -24,8 +24,25 @@ PR/CR unless they already said to in this request.
    (`fix/null-input-crash`, `feat/export-csv`) before committing.
 4. **Commit.**
    - Stage specific files, not `git add -A` blindly.
-   - Message: imperative summary ≤72 chars, blank line, body explaining *why*.
-   - Follow the repo's existing convention (check `git log`), e.g. Conventional Commits.
+   - Message follows [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
+     ```
+     <type>[optional scope][!]: <description>
+
+     [optional body]
+
+     [optional footer(s)]
+     ```
+     - **type:** `feat` (new feature, a MINOR bump), `fix` (bug fix, a PATCH bump), or
+       one of `build`, `chore`, `ci`, `docs`, `perf`, `refactor`, `revert`, `style`, `test`.
+     - **scope** (optional): the area changed, in parentheses, e.g. `feat(parser):`.
+     - **description:** imperative, lowercase start, no trailing period; keep the whole
+       header ≤72 chars.
+     - **body** (optional): one blank line after the header; explain *why*, not *what*.
+     - **footers** (optional): one blank line after the body, in git trailer format
+       (`Refs: #123`, `Reviewed-by: Name`).
+     - **Breaking change:** add `!` before the colon (`feat(api)!: drop v1 endpoints`)
+       and/or a `BREAKING CHANGE: <what breaks and how to migrate>` footer (a MAJOR bump).
+     - If a change fits more than one type, split it into separate commits.
    - One logical change per commit; squash fixup noise.
 5. **Publish** (after confirmation):
    - Detect the review system from the remote / repo: GitHub → `gh pr create`;

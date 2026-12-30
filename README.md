@@ -27,11 +27,16 @@ git -C ~/l-stack pull
 claude plugin update l-stack@l-stack    # add --scope project if installed there too
 ```
 
-Then restart Claude Code. Re-run `setup.sh` after adding or removing skills or rules.
+Then restart Claude Code. After adding or removing skills or rules, run
+`~/l-stack/factory/build`, then re-run `~/l-stack/setup.sh`.
 
 ## Skills
 
 Invoke in Claude Code as `/l-stack:<name>`, or let the agent pick them up automatically.
+
+`skills/` is generated. To change a skill, edit `factory/skills/<name>.md` or a shared
+block in `factory/parts/`, then run `factory/build`. It and the tests need `python3.15`; the
+tests fail if `skills/` was edited by hand.
 
 | Skill | Use it to |
 |---|---|

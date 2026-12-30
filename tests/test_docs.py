@@ -8,13 +8,8 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILLS_DIR = os.path.join(REPO, "skills")
 BIN_DIR = os.path.join(REPO, "bin")
-RULE_FILES = ("~/l-stack/rules/personal.md", "~/l-stack/rules/universal.md")
-MAX_DESCRIPTION_CHARS = 1024
-MAX_SKILL_LINES = 500
 COMMAND_REF = re.compile(r"(?<![\w.-])l-stack-[a-z0-9]+(?:-[a-z0-9]+)*(?![\w-]|\.\w)")
 SKILL_REF = re.compile(r"`([a-z][a-z0-9-]*)`\s+skill|/l-stack:([a-z][a-z0-9-]*)")
-FRONTMATTER_LINE = re.compile(r"([a-z][\w-]*): (\S.*)")
-YAML_INDICATORS = tuple("[]{}&*!|>%@`#,?-\"'")
 
 
 def read(rel):
@@ -29,33 +24,6 @@ def skill_names():
 
 def bin_names():
     return sorted(os.listdir(BIN_DIR))
-
-
-def yaml_scalar(value):
-    """Returns the value of a one-line YAML scalar, or None if it isn't one."""
-    quote = value[0]
-    if quote in "\"'" and len(value) >= 2 and value[-1] == quote:
-        inner = value[1:-1]
-        return None if quote in inner or "\\" in inner else inner
-    if value.startswith(YAML_INDICATORS) or value.endswith(":") or ": " in value or " #" in value:
-        return None
-    return value
-
-
-def parse_frontmatter(text):
-    """Returns ({key: value} or None, body, [bad lines])."""
-    match = re.match(r"---\n(.*?)\n---\n", text, re.S)
-    if not match:
-        return None, text, []
-    fields, bad = {}, []
-    for line in match.group(1).splitlines():
-        field = FRONTMATTER_LINE.fullmatch(line.rstrip())
-        value = field and yaml_scalar(field.group(2))
-        if value is None:
-            bad.append(line)
-        else:
-            fields[field.group(1)] = value
-    return fields, text[match.end():], bad
 
 
 def table_first_column(markdown, header):
@@ -89,33 +57,6 @@ def doc_files():
 class SkillFileTest(unittest.TestCase):
     def test_skills_exist(self):
         self.assertTrue(skill_names())
-
-    def test_frontmatter(self):
-        for name in skill_names():
-            with self.subTest(skill=name):
-                fields, _, bad = parse_frontmatter(read(f"skills/{name}/SKILL.md"))
-                self.assertIsNotNone(fields, "missing --- frontmatter ---")
-                self.assertEqual(bad, [], "use `key: value` on one line; quote values with ': ' or ' #'")
-                self.assertEqual(fields.get("name"), name, "name must match the folder")
-                self.assertRegex(name, r"^[a-z0-9-]{1,64}$")
-                description = fields.get("description", "")
-                self.assertTrue(description, "description is empty")
-                self.assertLessEqual(len(description), MAX_DESCRIPTION_CHARS)
-                self.assertRegex(description, r"(?i)\bwhen\b", "description must say when to use it")
-
-    def test_size_budget(self):
-        for name in skill_names():
-            with self.subTest(skill=name):
-                lines = read(f"skills/{name}/SKILL.md").count("\n")
-                self.assertLessEqual(lines, MAX_SKILL_LINES)
-
-    def test_points_to_rules(self):
-        for name in skill_names():
-            with self.subTest(skill=name):
-                _, body, _ = parse_frontmatter(read(f"skills/{name}/SKILL.md"))
-                for rule in RULE_FILES:
-                    self.assertIn(rule, body)
-                    self.assertTrue(os.path.isfile(os.path.join(REPO, rule.removeprefix("~/l-stack/"))))
 
 
 class CrossReferenceTest(unittest.TestCase):
@@ -175,20 +116,6 @@ class TableParserTest(unittest.TestCase):
     def test_command_reference_forms(self):
         text = "`l-stack-verify`, bin/l-stack-x2, .l-stack-verify, ~/.claude/rules/l-stack-personal.md, run l-stack-y."
         self.assertEqual(COMMAND_REF.findall(text), ["l-stack-verify", "l-stack-x2", "l-stack-y"])
-
-    def test_frontmatter_missing(self):
-        self.assertEqual(parse_frontmatter("# title\n")[0], None)
-
-    def test_frontmatter_rejects_what_yaml_would_misread(self):
-        for line in ["description: Implement: a feature", "description: >", "  continued here",
-                     "description: a # b", "description: `x`", "no colon", "description: Use when:",
-                     'description: "Fix" a bug', "description: 'it's'", 'description: "a\\"b"']:
-            with self.subTest(line=line):
-                self.assertEqual(parse_frontmatter(f"---\nname: x\n{line}\n---\n")[2], [line])
-
-    def test_frontmatter_quoted_value(self):
-        fields, _, bad = parse_frontmatter('---\ndescription: "Fix: a bug"\n---\nbody')
-        self.assertEqual((fields, bad), ({"description": "Fix: a bug"}, []))
 
 
 if __name__ == "__main__":

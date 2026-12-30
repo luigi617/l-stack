@@ -5,9 +5,22 @@ description: Deep, multi-source research on a question — plan sub-questions, s
 
 # research — deep research
 
-> **Follow `~/l-stack/rules/personal.md` and `~/l-stack/rules/universal.md` throughout this skill.** Read them first if they aren't already in context; where they conflict with the steps below, they win.
+> **Follow the l-stack rules throughout this skill:** `~/.claude/rules/l-stack-personal.md` and `~/.claude/rules/l-stack-universal.md` (in Codex, `~/.codex/AGENTS.md`). Read them first if they aren't already in context; where they conflict with the steps below, they win.
 
 Goal: an answer you can defend, where every key claim traces to a source.
+
+## Run independent work in parallel subagents
+
+When a step says to run items in parallel:
+
+- **If you are the main agent:** start one new subagent per item, all at once, so
+  they run at the same time. Give each one only its item, the context it needs,
+  and what to return; don't share your own conclusions. Wait for all of them, then
+  merge their results, keeping any places where they disagree.
+- **If you are one of those subagents:** do your item yourself; don't start more
+  subagents.
+- **If the harness has no subagents:** do the items one at a time, finishing each
+  before starting the next.
 
 ## Steps
 
@@ -26,9 +39,9 @@ Goal: an answer you can defend, where every key claim traces to a source.
      over secondary ones (blogs, forums, AI summaries). Record each source's date.
    - Run several queries per sub-question with different phrasing and terms.
    - Aim for breadth: typically 5–10 sub-questions and 20+ sources.
-   - Run sub-questions as parallel tracks (subagents, if the harness has them),
-     each returning findings with sources; then do a second round targeting the
-     gaps and contradictions from round one.
+   - Run sub-questions in parallel subagents, as described above, each returning
+     findings with sources; then do a second round targeting the gaps and
+     contradictions from round one.
    - Keep notes as you go: claim → source → date → confidence.
 4. **Verify.**
    - Cross-check every key claim against at least two independent sources, or one

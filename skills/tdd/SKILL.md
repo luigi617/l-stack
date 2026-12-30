@@ -5,7 +5,7 @@ description: Fix a bug test-first — reproduce it with a failing test, then mak
 
 # tdd — test-driven bug fix
 
-> **Follow `~/l-stack/rules/personal.md` and `~/l-stack/rules/universal.md` throughout this skill.** Read them first if they aren't already in context; where they conflict with the steps below, they win.
+> **Follow the l-stack rules throughout this skill:** `~/.claude/rules/l-stack-personal.md` and `~/.claude/rules/l-stack-universal.md` (in Codex, `~/.codex/AGENTS.md`). Read them first if they aren't already in context; where they conflict with the steps below, they win.
 
 Never change production code before a test reproduces the bug.
 

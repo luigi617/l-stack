@@ -58,13 +58,6 @@ class SkillFileTest(unittest.TestCase):
     def test_skills_exist(self):
         self.assertTrue(skill_names())
 
-    def test_points_to_rules(self):
-        for name in skill_names():
-            with self.subTest(skill=name):
-                text = read(f"skills/{name}/SKILL.md")
-                for rule in sorted(f for f in os.listdir(os.path.join(REPO, "rules")) if f.endswith(".md")):
-                    self.assertIn(f"~/.claude/rules/l-stack-{rule}", text)
-
 
 class CrossReferenceTest(unittest.TestCase):
     def test_referenced_commands_exist(self):

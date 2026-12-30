@@ -72,8 +72,9 @@ The factory won't build when a source has unknown fields, a `title` or
 `description` that isn't one trimmed line, a description that doesn't say when to
 use the skill, a `# ` heading, no `## Steps` section, an
 unknown or inline part marker, or a result over 500 lines. It also stops when a
-part isn't used by any skill. Code blocks in a body are copied as-is: a `# ` or
-`{{ part }}` line inside one is left alone. A skill whose source is deleted gets its `skills/`
+part isn't used by any skill, or a part has a `# ` heading or a `{{ part }}`
+marker. Code blocks, at any indent, are copied as-is: a `# ` or `{{ part }}` line
+inside one is left alone. A skill whose source is deleted gets its `skills/`
 folder removed.
 
 ```bash

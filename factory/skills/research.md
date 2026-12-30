@@ -24,9 +24,9 @@ Goal: an answer you can defend, where every key claim traces to a source.
      over secondary ones (blogs, forums, AI summaries). Record each source's date.
    - Run several queries per sub-question with different phrasing and terms.
    - Aim for breadth: typically 5–10 sub-questions and 20+ sources.
-   - Run sub-questions in parallel (see "Run independent work in parallel
-     subagents"), each returning findings with sources; then do a second round
-     targeting the gaps and contradictions from round one.
+   - Run sub-questions in parallel subagents, as described above, each returning
+     findings with sources; then do a second round targeting the gaps and
+     contradictions from round one.
    - Keep notes as you go: claim → source → date → confidence.
 4. **Verify.**
    - Cross-check every key claim against at least two independent sources, or one

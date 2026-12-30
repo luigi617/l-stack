@@ -97,6 +97,30 @@ class FactoryTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(fenced, self.built("demo"))
 
+    def test_leaves_nested_and_longer_code_blocks_alone(self):
+        nested = "1. Run it:\n     ```bash\n     echo \"${{ x }}\"\n     ```\n\n"
+        longer = "````markdown\n```python\n# not a heading\n```\n{{ still code }}\n````\n\n"
+        self.write("skills/demo.md", source(body=nested + longer + BODY))
+        r = self.run_factory()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(nested + longer, self.built("demo"))
+
+    def test_rejects_bad_parts(self):
+        self.write("skills/demo.md", source(body="{{ bad }}\n\n" + BODY))
+        for text, message in [("# Title\n", "a part can't have a '# ' title"),
+                              ("{{ other }}\n", "a part can't use {{ part }} markers")]:
+            with self.subTest(text=text):
+                self.write("parts/bad.md", text)
+                self.assert_rejected(message)
+
+    def test_build_keeps_unchanged_files(self):
+        self.write("skills/demo.md", source())
+        self.assertEqual(self.run_factory().returncode, 0)
+        target = os.path.join(self.out, "demo", "SKILL.md")
+        os.utime(target, (0, 0))
+        self.assertEqual(self.run_factory().returncode, 0)
+        self.assertEqual(os.stat(target).st_mtime, 0)
+
     def test_rejects_bad_sources(self):
         cases = {
             "unknown fields ['tags']": source(extra='tags = ["x"]\n'),

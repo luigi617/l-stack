@@ -53,7 +53,8 @@ tests fail if `skills/` was edited by hand.
 
 Loaded in every session:
 
-- `rules/personal.md`: code style, comments, commit messages, PR/CR descriptions.
+- `rules/personal.md`: code style, comments, commit messages, PR/CR descriptions,
+  ticket and issue comments, and no AI attribution.
 - `rules/universal.md`: if anything in l-stack doesn't work, file an issue at
   https://github.com/luigi617/l-stack/issues.
 

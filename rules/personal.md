@@ -17,6 +17,10 @@
 - Use simple language and keep it short.
 - Show the change instead of describing it: before vs. after, command or workflow output, screenshots.
 
+## Ticket and issue comments
+- Answer each question in 1–2 lines, leading with the answer.
+- Leave out background the reader already has.
+
 ## AI attribution
 - Never mark anything as written, generated, or co-authored by AI, and never claim a
   person reviewed it: no "Filed by an AI agent", "Generated with ...", AI

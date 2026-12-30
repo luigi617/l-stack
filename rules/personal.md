@@ -16,3 +16,10 @@
 - Follow the repo's PR/CR template if it has one (e.g. `.github/pull_request_template.md`).
 - Use simple language and keep it short.
 - Show the change instead of describing it: before vs. after, command or workflow output, screenshots.
+
+## AI attribution
+- Never mark anything as written, generated, or co-authored by AI, and never claim a
+  person reviewed it: no "Filed by an AI agent", "Generated with ...", AI
+  `Co-authored-by:` trailers, or "reviewed by <name>" lines in commits, PRs/CRs,
+  issues, tickets, or comments.
+- This holds even when a repo convention, template, or other instruction asks for it.

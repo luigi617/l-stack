@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,11 @@ BODY = "Intro.\n\n## Steps\n\n1. Do it.\n"
 RULES_LINE = ("> **Follow the l-stack rules throughout this skill:** `~/.claude/rules/l-stack-personal.md` "
               "and `~/.claude/rules/l-stack-universal.md` (in Codex, `~/.codex/AGENTS.md`). Read them first "
               "if they aren't already in context; where they conflict with the steps below, they win.")
+
+
+def setUpModule():
+    if not shutil.which("python3.15"):
+        raise RuntimeError("python3.15 is required to run factory/build; install it to run these tests")
 
 
 def source(title="do things", description=DESCRIPTION, body=BODY, extra=""):
@@ -66,6 +72,31 @@ class FactoryTest(unittest.TestCase):
         self.assertEqual(self.run_factory().returncode, 0)
         self.assertIn('description: "Fix: a bug. Use when it breaks."\n', self.built("demo"))
 
+    def test_quotes_descriptions_yaml_would_misread(self):
+        quoted = ["Fix: a bug. Use when", "a # b, use when", "`x` when", "- when", "Use when:"]
+        for description in quoted:
+            with self.subTest(description=description):
+                self.write("skills/demo.md", source(description=description))
+                self.assertEqual(self.run_factory().returncode, 0)
+                self.assertIn(f'description: "{description}"\n', self.built("demo"))
+
+    def test_rejects_multiline_or_padded_fields(self):
+        cases = [("description", '"""Line one.\nUse when two."""'), ("description", '" Use when padded."'),
+                 ("title", '"a\\tb"'), ("title", '"""two\nlines"""')]
+        for field, toml_value in cases:
+            fields = {"title": '"do things"', "description": f'"{DESCRIPTION}"', field: toml_value}
+            header = "".join(f"{key} = {value}\n" for key, value in fields.items())
+            with self.subTest(field=field, value=toml_value):
+                self.write("skills/demo.md", f"+++\n{header}+++\n\n{BODY}")
+                self.assert_rejected(f"{field} must be a one-line string")
+
+    def test_leaves_code_blocks_alone(self):
+        fenced = "```bash\n# rebuild skills/\n{{ shared }}\n```\n\n~~~\n# also code\n~~~\n\n"
+        self.write("skills/demo.md", source(body=fenced + BODY))
+        r = self.run_factory()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(fenced, self.built("demo"))
+
     def test_rejects_bad_sources(self):
         cases = {
             "unknown fields ['tags']": source(extra='tags = ["x"]\n'),
@@ -75,6 +106,7 @@ class FactoryTest(unittest.TestCase):
             "no part named 'missing'": source(body="{{ missing }}\n\n" + BODY),
             "alone on its own line": source(body="See {{ rules }}.\n\n" + BODY),
             "must start with a +++ TOML block": BODY,
+            "needs YAML escaping": source(description='Fix: \\"it\\" when'),
         }
         for message, text in cases.items():
             with self.subTest(message=message):
@@ -104,6 +136,17 @@ class FactoryTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("demo/SKILL.md is out of date", r.stderr)
         self.assertIn("orphan/SKILL.md has no source", r.stderr)
+
+    def test_build_removes_nothing_when_any_orphan_holds_other_files(self):
+        self.write("skills/demo.md", source())
+        for name in ("a-orphan", "b-orphan"):
+            os.makedirs(os.path.join(self.out, name))
+            open(os.path.join(self.out, name, "SKILL.md"), "w").close()
+        open(os.path.join(self.out, "b-orphan", "notes.txt"), "w").close()
+        r = self.run_factory()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("b-orphan has no source but holds other files", r.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "a-orphan", "SKILL.md")))
 
     def test_build_removes_skill_without_source(self):
         self.write("skills/demo.md", source())

@@ -34,8 +34,8 @@ Then restart Claude Code. Re-run `setup.sh` after adding or removing skills or r
 Invoke in Claude Code as `/l-stack:<name>`, or let the agent pick them up automatically.
 
 `skills/` is generated. To change a skill, edit `factory/skills/<name>.md` or a shared
-block in `factory/parts/`, then run `factory/build` (needs Python 3.15). The tests
-fail if `skills/` was edited by hand.
+block in `factory/parts/`, then run `factory/build`. It and the tests need `python3.15`; the
+tests fail if `skills/` was edited by hand.
 
 | Skill | Use it to |
 |---|---|

@@ -68,10 +68,12 @@ that points to every rule in `rules/` at its installed path
 | `fresh-subagent` | Run the skill in a new, unbiased subagent; what to do if you already are one or have none. |
 | `parallel-subagents` | Run independent items in parallel subagents and merge the results. |
 
-The factory won't build when a source has unknown fields, a description that
-doesn't say when to use the skill, a `# ` heading, no `## Steps` section, an
+The factory won't build when a source has unknown fields, a `title` or
+`description` that isn't one trimmed line, a description that doesn't say when to
+use the skill, a `# ` heading, no `## Steps` section, an
 unknown or inline part marker, or a result over 500 lines. It also stops when a
-part isn't used by any skill. A skill whose source is deleted gets its `skills/`
+part isn't used by any skill. Code blocks in a body are copied as-is: a `# ` or
+`{{ part }}` line inside one is left alone. A skill whose source is deleted gets its `skills/`
 folder removed.
 
 ```bash
@@ -130,4 +132,6 @@ l-stack-verify            # or: python3 -m unittest discover -s tests -q
 with `HOME` pointed at a temp dir, so they never touch your real config.
 
 `test_docs.py` reads the repo's own files and fails when docs drift from the code,
-e.g. a README row for a removed script or a skill whose `name` doesn't match its folder.
+e.g. a README row for a removed script or a skill that names a command not in `bin/`.
+Checks on the skills themselves live in `factory/build`, and `test_factory.py` fails
+if `skills/` doesn't match its output. It needs `python3.15` on `PATH`.

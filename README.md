@@ -27,8 +27,8 @@ git -C ~/l-stack pull
 claude plugin update l-stack@l-stack    # add --scope project if installed there too
 ```
 
-Then restart Claude Code. After adding or removing skills or rules, run `factory/build`,
-then re-run `setup.sh`.
+Then restart Claude Code. After adding or removing skills or rules, run
+`~/l-stack/factory/build`, then re-run `~/l-stack/setup.sh`.
 
 ## Skills
 

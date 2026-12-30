@@ -77,7 +77,8 @@ one that isn't alone and unindented on its line, or a result over 500 lines. It
 also stops when a part isn't used by any skill, or a part has a `# ` heading or a
 `{{ part }}` marker. Code blocks, at any indent, and inline code are copied as-is:
 a `# ` or `{{ part }}` inside one is left alone. A code block that's never closed
-is an error. A skill whose source is deleted gets its `skills/` folder removed.
+is an error. A skill whose source is deleted gets its `skills/` folder removed,
+unless the folder holds other files; then the build stops and you remove it by hand.
 
 ```bash
 factory/build            # rebuild skills/

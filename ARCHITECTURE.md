@@ -10,6 +10,7 @@
 | `.claude-plugin/plugin.json`, `marketplace.json` | Make this repo a Claude Code plugin and its own marketplace. |
 | `setup.sh` | Links what the plugin can't ship. |
 | `tests/test_scripts.py` | Tests for everything in `bin/` and `setup.sh`. |
+| `tests/test_docs.py` | Checks that skills and docs stay in sync with `skills/`, `bin/`, and the plugin files. |
 | `.l-stack-verify` | Tells `l-stack-verify` how to run this repo's tests. |
 
 There are no hooks: scripts run only when a skill (or you) calls them.
@@ -61,5 +62,8 @@ well-formed `BREAKING CHANGE:` footer.
 l-stack-verify            # or: python3 -m unittest discover -s tests -q
 ```
 
-Tests run each script against temp directories and temp git repos, with `HOME`
-pointed at a temp dir, so they never touch your real config.
+`test_scripts.py` runs each script against temp directories and temp git repos,
+with `HOME` pointed at a temp dir, so they never touch your real config.
+
+`test_docs.py` reads the repo's own files and fails when docs drift from the code,
+e.g. a README row for a removed script or a skill whose `name` doesn't match its folder.

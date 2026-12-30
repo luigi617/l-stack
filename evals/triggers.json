@@ -1,0 +1,30 @@
+[
+  {"prompt": "average_price crashes with ZeroDivisionError when the cart is empty. Fix it.", "expect": "tdd"},
+  {"prompt": "parse_quantity(\"3 \") works but parse_quantity(\"\") throws. That's a bug, please fix.", "expect": "tdd"},
+  {"prompt": "apply_discount gives a negative total when percent is over 100. That's wrong, fix it.", "expect": "tdd"},
+
+  {"prompt": "Add a function to cart.py that returns the total price including 8% sales tax.", "expect": "implement"},
+  {"prompt": "Build discount code support as described in DESIGN.md.", "expect": "implement"},
+  {"prompt": "Add a format_price(cents) helper that returns strings like $12.34.", "expect": "implement"},
+
+  {"prompt": "Review cart.py and tell me what's wrong with it.", "expect": "review"},
+  {"prompt": "Is DESIGN.md ready to share with the team? What's missing?", "expect": "review"},
+  {"prompt": "Can you do a code review of my uncommitted changes?", "expect": "review"},
+
+  {"prompt": "Ship it: commit these changes and open a PR.", "expect": "ship"},
+  {"prompt": "Commit and push my work, then put up a pull request for review.", "expect": "ship"},
+
+  {"prompt": "What does cart.py do? Walk me through it.", "expect": "explain"},
+  {"prompt": "Explain how apply_discount works.", "expect": "explain"},
+  {"prompt": "Summarize DESIGN.md for me.", "expect": "explain"},
+
+  {"prompt": "Write a proper README for this project.", "expect": "write"},
+  {"prompt": "Draft a runbook for what to do when a discount code stops working.", "expect": "write"},
+  {"prompt": "Rewrite DESIGN.md so it's clearer.", "expect": "write"},
+
+  {"prompt": "Research the best ways to store discount codes: CSV vs SQLite vs a hosted service. Compare them with sources.", "expect": "research"},
+  {"prompt": "Do a deep dive on how big e-commerce sites prevent discount code abuse.", "expect": "research"},
+
+  {"prompt": "What is 17 times 23?", "expect": null},
+  {"prompt": "Say hi.", "expect": null}
+]

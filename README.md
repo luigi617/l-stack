@@ -42,8 +42,8 @@ tests fail if `skills/` was edited by hand.
 |---|---|
 | `tdd` | Fix a bug test-first: reproduce it with a failing test, then make the smallest fix. |
 | `implement` | Build a feature, then loop: fresh-subagent review → fix → review until clean. |
-| `review` | Review code or docs in a fresh subagent and get ranked, verified findings. |
-| `ship` | Check, commit (in the repo's style, else Conventional Commits), push, and open a PR/CR. |
+| `review` | Review code or docs in a fresh subagent and get ranked, verified findings; checks bug fixes for real. |
+| `ship` | Check, commit (in the repo's style, else Conventional Commits), push, open a PR/CR, and read it back. |
 | `explain` | Explain how code or a document works, with references. |
 | `write` | Write or rewrite docs: READMEs, design docs, how-tos, runbooks. |
 | `research` | Deep research across web, internal docs, and code, with a cited report. |

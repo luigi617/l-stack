@@ -39,7 +39,14 @@ The target is the diff, PR/CR, branch, file, or doc to review.
      - How the same kind of operation behaves elsewhere (return values, errors,
        null handling, validation, side effects), so you can spot inconsistent behavior.
    - Docs: the full document, its audience, and its purpose (decision? reference? how-to?).
-2. **Review.**
+2. **If the change claims to fix a bug, check it for real** (when it's runnable).
+   Reproduce the bug on the base commit (check it out without touching the working
+   tree: `git worktree add /tmp/base <base>`), run the same steps on the change, and
+   compare. Watch for side effects the diff doesn't show (extra calls, retries,
+   refreshes). Make sure "before" really runs the base code: `python -m <pkg>` run
+   inside the repo loads the repo's code first, even with `PYTHONPATH` set, so run
+   it from outside and check `<pkg>.__file__` in the same process.
+3. **Review.**
 
    **Code** — in priority order:
    - Correctness: logic errors, edge cases (null/empty/large/concurrent), error
@@ -69,7 +76,7 @@ The target is the diff, PR/CR, branch, file, or doc to review.
    - Accuracy: claims match the code/system; commands and examples actually work.
    - Completeness for the audience: missing steps, prerequisites, decisions, risks.
    - Clarity: structure, ambiguity, jargon, length; key point stated up front.
-3. **Verify each finding** before reporting:
+4. **Verify each finding** before reporting:
    - **Is it real?** Re-read the code, trace the path, or run it. Drop anything you
      can't substantiate, or label it as a question.
    - **Is it worth fixing?** Weigh the cost of the fix against the benefit. Drop

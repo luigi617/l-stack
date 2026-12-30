@@ -54,7 +54,12 @@ PR/CR unless they already said to in this request.
    - Description: follow the repo's PR/CR template if there is one. Keep it short and
      in simple language. Show the change instead of describing it (before vs. after,
      command or test output), and link the issue/ticket.
-6. **Post-publish.** Check CI status if available and report it.
+6. **Post-publish.**
+   - Read the published PR/CR back (`gh pr view`, `cr` or its web page) and check the
+     title, description, commit list, and revision against what you meant to publish.
+     Fix anything that differs, e.g. a description that shows a file path instead of
+     the file's text, or an update that replaced a revision instead of adding one.
+   - Check CI status if available and report it.
 
 ## Report
 

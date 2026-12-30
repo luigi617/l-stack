@@ -105,6 +105,18 @@ class FactoryTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(nested + longer, self.built("demo"))
 
+    def test_single_quotes_description_with_double_quotes(self):
+        self.write("skills/demo.md", source(description='Fix: the \\"x\\" bug. Use when x.'))
+        self.assertEqual(self.run_factory().returncode, 0)
+        self.assertIn("""description: 'Fix: the "x" bug. Use when x.'\n""", self.built("demo"))
+
+    def test_allows_braces_that_are_not_markers(self):
+        body = "Run `echo ${{ github.sha }}` in CI; `{{ shared }}` is a marker.\n\n"
+        self.write("skills/demo.md", source(body=body + BODY))
+        r = self.run_factory()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("${{ github.sha }}", self.built("demo"))
+
     def test_rejects_bad_parts(self):
         self.write("skills/demo.md", source(body="{{ bad }}\n\n" + BODY))
         for text, message in [("# Title\n", "a part can't have a '# ' title"),
@@ -130,7 +142,8 @@ class FactoryTest(unittest.TestCase):
             "no part named 'missing'": source(body="{{ missing }}\n\n" + BODY),
             "alone on its own line": source(body="See {{ rules }}.\n\n" + BODY),
             "must start with a +++ TOML block": BODY,
-            "needs YAML escaping": source(description='Fix: \\"it\\" when'),
+            "needs YAML escaping": source(description='Fix: it\'s \\"x\\" when'),
+            "a code block is never closed": source(body=BODY + "\n```bash\necho hi\n"),
         }
         for message, text in cases.items():
             with self.subTest(message=message):

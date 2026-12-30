@@ -18,6 +18,7 @@
 | `evals/` | Trigger evals: `triggers.json` (prompt → expected skill), `fixture/` (project the prompts run in), `run-trigger-evals`. |
 | `tests/test_trigger_evals.py` | Tests the eval runner with a fake `claude`, and checks `triggers.json`. |
 | `.l-stack-verify` | Tells `l-stack-verify` how to run this repo's tests. |
+| `CLAUDE.md` | Tells agents working in this repo to edit skills through the factory. |
 
 There are no hooks: scripts run only when a skill (or you) calls them.
 
@@ -73,8 +74,8 @@ The factory won't build when a source has unknown fields, a `title` or
 use the skill, a `# ` heading, no `## Steps` section, an
 unknown or inline part marker, or a result over 500 lines. It also stops when a
 part isn't used by any skill, or a part has a `# ` heading or a `{{ part }}`
-marker. Code blocks, at any indent, are copied as-is: a `# ` or `{{ part }}` line
-inside one is left alone. A skill whose source is deleted gets its `skills/`
+marker. Code blocks, at any indent, and inline code are copied as-is: a `# ` or
+`{{ part }}` inside one is left alone. A code block that's never closed is an error. A skill whose source is deleted gets its `skills/`
 folder removed.
 
 ```bash

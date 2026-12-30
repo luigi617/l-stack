@@ -12,6 +12,7 @@ MAX_DESCRIPTION_CHARS = 1024
 MAX_SKILL_LINES = 500
 SKILL_NAME = re.compile(r"[a-z0-9-]{1,64}")
 PART_MARKER = re.compile(r"\{\{ *([a-z0-9-]+) *\}\}")
+INLINE_CODE = re.compile(r"(`+).*?\1")
 FENCE_OPEN = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})")
 SOURCE = re.compile(r"\+\+\+\n(.*?)\n\+\+\+\n+(.*)", re.S)
 YAML_INDICATORS = tuple("[]{}&*!|>%@`#,?-\"'")
@@ -51,7 +52,7 @@ def parse_skill(path: Path) -> Skill:
     return skill
 
 
-def lines_with_fences(text: str) -> list[tuple[str, bool]]:
+def lines_with_fences(path: Path, text: str) -> list[tuple[str, bool]]:
     """Returns (line, is inside a ``` or ~~~ code block, fence lines included), at any indent."""
     lines, closing_fence = [], None
     for line in text.split("\n"):
@@ -65,11 +66,17 @@ def lines_with_fences(text: str) -> list[tuple[str, bool]]:
             lines.append((line, True))
         else:
             lines.append((line, False))
+    if closing_fence:
+        raise SkillError(f"{path}: a code block is never closed")
     return lines
 
 
-def prose(text: str) -> str:
-    return "\n".join(line for line, fenced in lines_with_fences(text) if not fenced)
+def prose(path: Path, text: str) -> str:
+    return "\n".join(line for line, fenced in lines_with_fences(path, text) if not fenced)
+
+
+def has_part_marker(prose_text: str) -> bool:
+    return bool(PART_MARKER.search(INLINE_CODE.sub("", prose_text)))
 
 
 def validate(path: Path, skill: Skill) -> None:
@@ -77,30 +84,33 @@ def validate(path: Path, skill: Skill) -> None:
         raise SkillError(f"{path}: description is over {MAX_DESCRIPTION_CHARS} characters")
     if not re.search(r"(?i)\bwhen\b", skill.description):
         raise SkillError(f"{path}: description must say when to use the skill")
-    body_prose = prose(skill.body)
+    body_prose = prose(path, skill.body)
     if re.search(r"^# ", body_prose, re.M):
         raise SkillError(f"{path}: the body can't have a '# ' title; the factory writes it from `title`")
     if not re.search(r"^## Steps$", body_prose, re.M):
         raise SkillError(f"{path}: the body needs a '## Steps' section")
 
 
-def yaml_value(text: str) -> str:
+def yaml_value(path: Path, text: str) -> str:
     plain_is_safe = not (text.startswith(YAML_INDICATORS) or text.endswith(":")
                          or ": " in text or " #" in text)
     if plain_is_safe:
         return text
     if '"' not in text and "\\" not in text:
         return f'"{text}"'
-    raise SkillError(f"description needs YAML escaping; drop the quotes or backslashes: {text!r}")
+    if "'" not in text:
+        return f"'{text}'"
+    raise SkillError(f"{path}: description needs YAML escaping; don't mix ' with \" or \\")
 
 
 def load_parts(parts_dir: Path) -> dict[str, str]:
     parts = {}
     for path in sorted(parts_dir.glob("*.md")):
         text = path.read_text().strip("\n")
-        if re.search(r"^# ", prose(text), re.M):
+        part_prose = prose(path, text)
+        if re.search(r"^# ", part_prose, re.M):
             raise SkillError(f"{path}: a part can't have a '# ' title")
-        if "{{" in prose(text):
+        if has_part_marker(part_prose):
             raise SkillError(f"{path}: a part can't use {{{{ part }}}} markers")
         parts[path.stem] = text
     return parts
@@ -108,9 +118,9 @@ def load_parts(parts_dir: Path) -> dict[str, str]:
 
 def expand_parts(path: Path, body: str, parts: dict[str, str], used: set[str]) -> str:
     expanded = []
-    for line, fenced in lines_with_fences(body):
+    for line, fenced in lines_with_fences(path, body):
         marker = PART_MARKER.fullmatch(line)
-        if fenced or not (marker or "{{" in line):
+        if fenced or not (marker or has_part_marker(line)):
             expanded.append(line)
         elif not marker:
             raise SkillError(f"{path}: put each {{{{ part }}}} marker alone on its own line, outside code blocks")
@@ -133,7 +143,7 @@ def rules_line(rules_dir: Path) -> str:
 
 
 def render(path: Path, skill: Skill, header: str, parts: dict[str, str], used: set[str]) -> str:
-    text = (f"---\nname: {skill.name}\ndescription: {yaml_value(skill.description)}\n---\n\n"
+    text = (f"---\nname: {skill.name}\ndescription: {yaml_value(path, skill.description)}\n---\n\n"
             f"# {skill.name} — {skill.title}\n\n{header}\n\n"
             f"{expand_parts(path, skill.body, parts, used).strip("\n")}\n")
     if text.count("\n") > MAX_SKILL_LINES:

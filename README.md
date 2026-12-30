@@ -10,17 +10,24 @@ git clone https://github.com/luigi617/l-stack.git ~/l-stack
 ~/l-stack/setup.sh
 ```
 
-Then in Claude Code:
+Then install the Claude Code plugin:
 
-```
-/plugin install l-stack --marketplace luigi617/l-stack
+```bash
+claude plugin marketplace add luigi617/l-stack
+claude plugin install l-stack@l-stack
 ```
 
 `setup.sh` links the rules for both tools and makes the skills and scripts
 available to Codex. Run `~/l-stack/setup.sh --uninstall` to remove everything it added.
 
-To update: `git -C ~/l-stack pull`, then in Claude Code `/plugin update l-stack@l-stack`
-and `/reload-plugins`. Re-run `setup.sh` after adding or removing skills or rules.
+To update:
+
+```bash
+git -C ~/l-stack pull
+claude plugin update l-stack@l-stack    # add --scope project if installed there too
+```
+
+Then restart Claude Code. Re-run `setup.sh` after adding or removing skills or rules.
 
 ## Skills
 

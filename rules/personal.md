@@ -2,6 +2,7 @@
 
 ## Code style
 - Make code self-explanatory through clear names and structure rather than relying on comments.
+- Prefer the correct solution over a workaround or patch: fix the root cause, not the symptom.
 
 ## Code comments
 - Be concise.

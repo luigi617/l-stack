@@ -9,8 +9,9 @@ file an issue at https://github.com/luigi617/l-stack/issues.
 
 - Check for an existing open issue first: `gh issue list -R luigi617/l-stack --search "<keywords>"`.
   If one exists, add a comment instead of opening a duplicate.
-- File with `gh issue create -R luigi617/l-stack --title "<component>: <problem>" --body "<body>"`,
-  e.g. title `l-stack-verify: timeout leaves child processes running`.
+- File with `gh issue create -R luigi617/l-stack --title "<component>: <problem>" --body-file - <<'EOF'`,
+  then the body, then `EOF`. The quoted heredoc keeps backticks and `$` in the body as text.
+  Example title: `l-stack-verify: timeout leaves child processes running`.
 - Body: what you ran, what happened (command output or before vs. after), and what
   you expected. Keep it short and in simple language.
 - The repo is public: never include secrets, credentials, internal URLs, internal

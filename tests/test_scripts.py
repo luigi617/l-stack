@@ -399,18 +399,78 @@ class VerifyTest(TempDirTest):
         r = self.run_cmd([tool("l-stack-verify"), "--dry-run", self.tmp], env=env)
         self.assertIn("flake8", r.stdout)
 
-    def python_dry_run(self, pyproject, *files):
+    def only_tools(self, *installed):
+        """Returns an env whose PATH has just git and stubs for the installed tools."""
         stubs = os.path.join(self.tmp, "stubbin")
-        for name in ("pytest", "ruff"):
+        shutil.rmtree(stubs, ignore_errors=True)
+        os.makedirs(stubs)
+        os.symlink(shutil.which("git"), os.path.join(stubs, "git"))
+        for name in installed:
             os.chmod(self.write(f"stubbin/{name}", "#!/bin/sh\nexit 0\n"), 0o755)
+        return {**self.env, "PATH": stubs}
+
+    def verify_with(self, env, *args):
+        return self.run_cmd([sys.executable, tool("l-stack-verify"), *args], env=env)
+
+    def python_repo(self, pyproject, *files, installed=("pytest", "ruff")):
+        env = self.only_tools(*installed)
         repo = self.make_repo("py")
         self.write("py/pyproject.toml", pyproject)
         for rel in ("tests/unit", "tests/functional", "tests/integration"):
             self.write(f"py/{rel}/test_x.py", "")
         for rel, content in files:
             os.chmod(self.write(f"py/{rel}", content), 0o755)
-        env = {**self.env, "PATH": stubs + os.pathsep + self.env["PATH"]}
-        return self.run_cmd([tool("l-stack-verify"), "--dry-run", repo], env=env).stdout
+        return lambda *args, where="": self.verify_with(env, *args, os.path.join(repo, where))
+
+    def python_dry_run(self, pyproject, *files):
+        return self.python_repo(pyproject, *files)("--dry-run").stdout
+
+    def test_configured_tool_that_is_missing_shows_as_skipped(self):
+        verify = self.python_repo("[tool.ruff]\n", installed=("pytest",))
+        self.assertIn("lint      (skipped: ruff config, but ruff isn't installed)", verify("--dry-run").stdout)
+        r = verify()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("SKIP lint      (ruff config, but ruff isn't installed)", r.stdout)
+        self.assertIn("PASS test", r.stdout)
+        self.assertIn("1 passed, 0 failed, 1 skipped", r.stdout)
+        self.assertIn("skipped checks did not run", r.stdout)
+
+    def test_nothing_to_run_when_every_tool_is_missing(self):
+        r = self.python_repo("[tool.ruff]\n", installed=())()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("SKIP test      (Python tests, but pytest isn't installed)", r.stdout)
+        self.assertIn("nothing to run", r.stdout)
+
+    def test_skips_shown_when_run_from_a_subfolder(self):
+        verify = self.python_repo("[tool.ruff]\n", ("src/x.py", ""), installed=())
+        r = verify(where="src")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("SKIP lint      (ruff config, but ruff isn't installed)", r.stdout)
+        self.assertNotIn("no build/lint/test commands detected", r.stdout)
+
+    def test_skip_names_every_configured_linter(self):
+        out = self.python_repo("[tool.ruff]\n", (".flake8", "[flake8]\n"), installed=("pytest",))("--dry-run")
+        self.assertIn("(skipped: ruff config and flake8 config, but none of ruff, flake8 is installed)", out.stdout)
+
+    def test_no_skip_when_another_language_runs_the_step(self):
+        verify = self.python_repo("[project]\nname = 'x'\n", ("package.json", '{"scripts": {"test": "true"}}'),
+                                  installed=("npm",))
+        out = verify("--dry-run").stdout
+        self.assertIn("npm run test", out)
+        self.assertNotIn("skipped", out)
+
+    def test_falls_back_to_flake8_when_ruff_is_missing(self):
+        out = self.python_repo("[tool.ruff]\n", (".flake8", "[flake8]\n"), installed=("pytest", "flake8"))("--dry-run")
+        self.assertIn("lint      flake8   [flake8 config]", out.stdout)
+
+    def test_folder_with_only_skipped_steps_is_not_the_project_root(self):
+        repo = self.make_repo("mono")
+        self.write("mono/Makefile", "test:\n\ttrue\n")
+        self.write("mono/sub/pyproject.toml", "[project]\nname = 'x'\n")
+        self.write("mono/sub/tests/test_x.py", "")
+        r = self.verify_with(self.only_tools(), "--dry-run", os.path.join(repo, "sub"))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("make test", r.stdout)
 
     def test_python_prefers_project_test_script(self):
         out = self.python_dry_run("[tool.ruff]\n", ("scripts/ci/run-tests", "#!/bin/sh\npytest tests/unit\n"))

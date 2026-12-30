@@ -63,7 +63,7 @@ The skills run these; you can run them too. All take `--help`.
 
 | Command | What it does |
 |---|---|
-| `l-stack-verify` | Runs the project's build, typecheck, lint, and tests; prints only pass/fail and the failing lines. |
+| `l-stack-verify` | Runs the project's build, typecheck, lint, and tests; prints only pass/fail/skip and the failing lines. |
 | `l-stack-comment-lint` | Checks changed code against the comment rules in `personal.md`. |
 | `l-stack-commit-lint -m "<msg>"` | Checks a commit message against Conventional Commits. |
 

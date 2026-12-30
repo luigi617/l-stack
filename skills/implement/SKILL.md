@@ -30,7 +30,8 @@ description: Implement a feature or change in code — understand the requiremen
    - Test behavior, not implementation details.
 6. **Verify.** Run `l-stack-verify` (it detects and runs build, typecheck, lint, and
    tests, and prints only a summary plus failing lines). Read the full log it points to
-   only if the excerpt isn't enough. If it's runnable (CLI, service, UI), exercise it
+   only if the excerpt isn't enough. A `SKIP` means that check didn't run: install the
+   tool, or report it as not run. If it's runnable (CLI, service, UI), exercise it
    for real once.
 7. **Review → fix loop.** Repeat until a review round comes back clean:
    1. **Review.** Run the `review` skill on the current diff, giving it the

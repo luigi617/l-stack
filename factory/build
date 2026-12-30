@@ -123,7 +123,7 @@ def expand_parts(path: Path, body: str, parts: dict[str, str], used: set[str]) -
         if fenced or not (marker or has_part_marker(line)):
             expanded.append(line)
         elif not marker:
-            raise SkillError(f"{path}: put each {{{{ part }}}} marker alone on its own line, outside code blocks")
+            raise SkillError(f"{path}: put each {{{{ part }}}} marker alone on its own line, not indented, outside code blocks")
         elif marker.group(1) not in parts:
             raise SkillError(f"{path}: no part named {marker.group(1)!r} in parts/")
         else:

@@ -18,7 +18,7 @@
 | `evals/` | Trigger evals: `triggers.json` (prompt → expected skill), `fixture/` (project the prompts run in), `run-trigger-evals`. |
 | `tests/test_trigger_evals.py` | Tests the eval runner with a fake `claude`, and checks `triggers.json`. |
 | `.l-stack-verify` | Tells `l-stack-verify` how to run this repo's tests. |
-| `CLAUDE.md` | Tells agents working in this repo to edit skills through the factory. |
+| `AGENTS.md` (and `CLAUDE.md` linked to it) | Tells agents working in this repo to edit skills through the factory. |
 
 There are no hooks: scripts run only when a skill (or you) calls them.
 
@@ -59,24 +59,25 @@ Goal: findings the author should act on, ranked by severity.
 ```
 
 The built `SKILL.md` gets the frontmatter (`name` comes from the file name, and
-the description is quoted when YAML needs it), a `# <name> — <title>` heading, a line
-that points to every rule in `rules/` at its installed path
-(`~/.claude/rules/l-stack-<rule>.md`, or `~/.codex/AGENTS.md`), and then the body, with each `{{ part }}` line replaced by
-`factory/parts/<part>.md`.
+the description is quoted when YAML needs it), a `# <name> — <title>` heading, a
+line that points to every rule in `rules/` at its installed path
+(`~/.claude/rules/l-stack-<rule>.md`, or `~/.codex/AGENTS.md`), and then the body,
+with each `{{ part }}` line replaced by `factory/parts/<part>.md`. Since that line
+names each rule, run `factory/build` after adding or removing a rule.
 
 | Part | What it adds |
 |---|---|
-| `fresh-subagent` | Run the skill in a new, unbiased subagent; what to do if you already are one or have none. |
+| `fresh-subagent` | Run the skill in a new, unbiased subagent, or do it yourself if you are one or have none. |
 | `parallel-subagents` | Run independent items in parallel subagents and merge the results. |
 
 The factory won't build when a source has unknown fields, a `title` or
 `description` that isn't one trimmed line, a description that doesn't say when to
-use the skill, a `# ` heading, no `## Steps` section, an
-unknown or inline part marker, or a result over 500 lines. It also stops when a
-part isn't used by any skill, or a part has a `# ` heading or a `{{ part }}`
-marker. Code blocks, at any indent, and inline code are copied as-is: a `# ` or
-`{{ part }}` inside one is left alone. A code block that's never closed is an error. A skill whose source is deleted gets its `skills/`
-folder removed.
+use the skill, a `# ` heading, no `## Steps` section, an unknown part marker or
+one that isn't alone and unindented on its line, or a result over 500 lines. It
+also stops when a part isn't used by any skill, or a part has a `# ` heading or a
+`{{ part }}` marker. Code blocks, at any indent, and inline code are copied as-is:
+a `# ` or `{{ part }}` inside one is left alone. A code block that's never closed
+is an error. A skill whose source is deleted gets its `skills/` folder removed.
 
 ```bash
 factory/build            # rebuild skills/

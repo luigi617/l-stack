@@ -7,6 +7,8 @@ Goal: findings the author should act on, ranked by severity. Not a rewrite.
 
 {{ fresh-subagent }}
 
+The target is the diff, PR/CR, branch, file, or doc to review.
+
 ## Steps
 
 1. **Get the target and context.**

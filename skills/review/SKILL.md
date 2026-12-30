@@ -24,6 +24,8 @@ that produced the work.
 - **If the harness has no subagents:** do the work yourself following the Steps
   below, as if you'd never seen the target.
 
+The target is the diff, PR/CR, branch, file, or doc to review.
+
 ## Steps
 
 1. **Get the target and context.**

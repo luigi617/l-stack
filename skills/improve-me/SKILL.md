@@ -5,7 +5,7 @@ description: Look back at this conversation, find where l-stack's skills, script
 
 # improve-me — turn this session into l-stack improvements
 
-> **Follow `~/l-stack/rules/personal.md` and `~/l-stack/rules/universal.md` throughout this skill.** Read them first if they aren't already in context; where they conflict with the steps below, they win.
+> **Follow the l-stack rules throughout this skill:** `~/.claude/rules/l-stack-personal.md` and `~/.claude/rules/l-stack-universal.md` (in Codex, `~/.codex/AGENTS.md`). Read them first if they aren't already in context; where they conflict with the steps below, they win.
 
 Goal: a few issues on https://github.com/luigi617/l-stack/issues, each specific enough
 that someone could act on it without having seen this conversation.

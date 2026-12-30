@@ -1,0 +1,123 @@
+import os
+import subprocess
+import tempfile
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FACTORY = os.path.join(REPO, "factory", "build")
+DESCRIPTION = "Do a thing. Use when the user asks for the thing."
+BODY = "Intro.\n\n## Steps\n\n1. Do it.\n"
+RULES_LINE = ("> **Follow the l-stack rules throughout this skill:** `~/.claude/rules/l-stack-personal.md` "
+              "and `~/.claude/rules/l-stack-universal.md` (in Codex, `~/.codex/AGENTS.md`). Read them first "
+              "if they aren't already in context; where they conflict with the steps below, they win.")
+
+
+def source(title="do things", description=DESCRIPTION, body=BODY, extra=""):
+    return f'+++\ntitle = "{title}"\ndescription = "{description}"\n{extra}+++\n\n{body}'
+
+
+class FactoryTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.src = os.path.join(tmp.name, "factory")
+        self.out = os.path.join(tmp.name, "skills")
+        self.rules = os.path.join(tmp.name, "rules")
+        os.makedirs(os.path.join(self.src, "skills"))
+        os.makedirs(os.path.join(self.src, "parts"))
+        os.makedirs(self.out)
+        os.makedirs(self.rules)
+        for rule in ("universal.md", "personal.md"):
+            open(os.path.join(self.rules, rule), "w").close()
+
+    def write(self, rel, text):
+        with open(os.path.join(self.src, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def built(self, name):
+        with open(os.path.join(self.out, name, "SKILL.md"), encoding="utf-8") as f:
+            return f.read()
+
+    def run_factory(self, *args):
+        return subprocess.run([FACTORY, "--source", self.src, "--rules", self.rules, "--out", self.out, *args],
+                              capture_output=True, text=True, timeout=30)
+
+    def assert_rejected(self, message):
+        r = self.run_factory()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(message, r.stderr)
+        self.assertEqual(os.listdir(self.out), [])
+
+    def test_builds_whole_skill(self):
+        self.write("skills/demo.md", source())
+        r = self.run_factory()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.built("demo"), f"---\nname: demo\ndescription: {DESCRIPTION}\n---\n\n"
+                                             f"# demo — do things\n\n{RULES_LINE}\n\n{BODY}")
+
+    def test_expands_parts(self):
+        self.write("parts/shared.md", "## Shared\n\nShared text.\n")
+        self.write("skills/demo.md", source(body="{{ shared }}\n\n" + BODY))
+        self.assertEqual(self.run_factory().returncode, 0)
+        self.assertIn(f"{RULES_LINE}\n\n## Shared\n\nShared text.\n\nIntro.\n\n## Steps", self.built("demo"))
+
+    def test_quotes_description_yaml_would_misread(self):
+        self.write("skills/demo.md", source(description="Fix: a bug. Use when it breaks."))
+        self.assertEqual(self.run_factory().returncode, 0)
+        self.assertIn('description: "Fix: a bug. Use when it breaks."\n', self.built("demo"))
+
+    def test_rejects_bad_sources(self):
+        cases = {
+            "unknown fields ['tags']": source(extra='tags = ["x"]\n'),
+            "description must say when": source(description="Do a thing."),
+            "needs a '## Steps' section": source(body="Intro.\n"),
+            "can't have a '# ' title": source(body="# demo\n\n" + BODY),
+            "no part named 'missing'": source(body="{{ missing }}\n\n" + BODY),
+            "alone on its own line": source(body="See {{ rules }}.\n\n" + BODY),
+            "must start with a +++ TOML block": BODY,
+        }
+        for message, text in cases.items():
+            with self.subTest(message=message):
+                self.write("skills/demo.md", text)
+                self.assert_rejected(message)
+
+    def test_rejects_missing_rules(self):
+        for rule in os.listdir(self.rules):
+            os.remove(os.path.join(self.rules, rule))
+        self.write("skills/demo.md", source())
+        self.assert_rejected("no rules in")
+
+    def test_rejects_unused_part(self):
+        self.write("parts/orphan.md", "Nobody uses me.\n")
+        self.write("skills/demo.md", source())
+        self.assert_rejected("parts no skill uses: ['orphan']")
+
+    def test_check_reports_stale_and_orphan_skills(self):
+        self.write("skills/demo.md", source())
+        self.assertEqual(self.run_factory().returncode, 0)
+        self.assertEqual(self.run_factory("--check").returncode, 0)
+        with open(os.path.join(self.out, "demo", "SKILL.md"), "a", encoding="utf-8") as f:
+            f.write("hand edit\n")
+        os.makedirs(os.path.join(self.out, "orphan"))
+        open(os.path.join(self.out, "orphan", "SKILL.md"), "w").close()
+        r = self.run_factory("--check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("demo/SKILL.md is out of date", r.stderr)
+        self.assertIn("orphan/SKILL.md has no source", r.stderr)
+
+    def test_build_removes_skill_without_source(self):
+        self.write("skills/demo.md", source())
+        os.makedirs(os.path.join(self.out, "gone"))
+        open(os.path.join(self.out, "gone", "SKILL.md"), "w").close()
+        self.assertEqual(self.run_factory().returncode, 0)
+        self.assertEqual(os.listdir(self.out), ["demo"])
+
+
+class RepoSkillsTest(unittest.TestCase):
+    def test_skills_match_factory_output(self):
+        r = subprocess.run([FACTORY, "--check"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, "edit factory/skills/, not skills/, then run factory/build\n" + r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

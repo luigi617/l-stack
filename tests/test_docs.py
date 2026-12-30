@@ -8,7 +8,6 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILLS_DIR = os.path.join(REPO, "skills")
 BIN_DIR = os.path.join(REPO, "bin")
-RULE_FILES = ("~/l-stack/rules/personal.md", "~/l-stack/rules/universal.md")
 MAX_DESCRIPTION_CHARS = 1024
 MAX_SKILL_LINES = 500
 COMMAND_REF = re.compile(r"(?<![\w.-])l-stack-[a-z0-9]+(?:-[a-z0-9]+)*(?![\w-]|\.\w)")
@@ -113,9 +112,8 @@ class SkillFileTest(unittest.TestCase):
         for name in skill_names():
             with self.subTest(skill=name):
                 _, body, _ = parse_frontmatter(read(f"skills/{name}/SKILL.md"))
-                for rule in RULE_FILES:
-                    self.assertIn(rule, body)
-                    self.assertTrue(os.path.isfile(os.path.join(REPO, rule.removeprefix("~/l-stack/"))))
+                for rule in sorted(os.listdir(os.path.join(REPO, "rules"))):
+                    self.assertIn(f"~/.claude/rules/l-stack-{rule}", body)
 
 
 class CrossReferenceTest(unittest.TestCase):

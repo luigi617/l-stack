@@ -4,12 +4,16 @@
 
 | Path | What |
 |---|---|
-| `skills/<name>/SKILL.md` | Skills. Each one tells the agent to follow `rules/personal.md` and `rules/universal.md`. |
+| `factory/skills/<name>.md` | Skill sources. Edit these, never `skills/`. |
+| `factory/parts/*.md` | Shared blocks the factory puts into skills. |
+| `factory/build` | Builds every `skills/<name>/SKILL.md` from the sources and `rules/` (Python 3.15). |
+| `skills/<name>/SKILL.md` | Built skills, committed because the plugin ships them. |
 | `rules/*.md` | Always-on rules. |
 | `bin/` | Scripts the skills call by name. |
 | `.claude-plugin/plugin.json`, `marketplace.json` | Make this repo a Claude Code plugin and its own marketplace. |
 | `setup.sh` | Links what the plugin can't ship. |
 | `tests/test_scripts.py` | Tests for everything in `bin/` and `setup.sh`. |
+| `tests/test_factory.py` | Tests for `factory/build`, and checks that `skills/` matches its output. |
 | `tests/test_docs.py` | Checks that skills and docs stay in sync with `skills/`, `bin/`, and the plugin files. |
 | `evals/` | Trigger evals: `triggers.json` (prompt → expected skill), `fixture/` (project the prompts run in), `run-trigger-evals`. |
 | `tests/test_trigger_evals.py` | Tests the eval runner with a fake `claude`, and checks `triggers.json`. |
@@ -32,6 +36,48 @@ after editing `rules/`.
 `setup.sh` only creates or removes links that point into this repo and the
 `AGENTS.md` it generated (first line marker `l-stack:generated`). It skips anything
 else, and replaces dangling links, which is what you get after moving the repo.
+
+## Skill factory
+
+`factory/build` writes all of `skills/`. Each skill is built from
+`factory/skills/<name>.md`: a TOML block with `title` and `description`, then the
+markdown body.
+
+```markdown
++++
+title = "find what matters in code and docs"
+description = "Review code changes or documents... Use when the user asks to review..."
++++
+
+Goal: findings the author should act on, ranked by severity.
+
+{{ fresh-subagent }}
+
+## Steps
+...
+```
+
+The built `SKILL.md` gets the frontmatter (`name` comes from the file name, and
+the description is quoted when YAML needs it), a `# <name> — <title>` heading, a line
+that points to every rule in `rules/` at its installed path
+(`~/.claude/rules/l-stack-<rule>.md`, or `~/.codex/AGENTS.md`), and then the body, with each `{{ part }}` line replaced by
+`factory/parts/<part>.md`.
+
+| Part | What it adds |
+|---|---|
+| `fresh-subagent` | Run the skill in a new, unbiased subagent; what to do if you already are one or have none. |
+| `parallel-subagents` | Run independent items in parallel subagents and merge the results. |
+
+The factory won't build when a source has unknown fields, a description that
+doesn't say when to use the skill, a `# ` heading, no `## Steps` section, an
+unknown or inline part marker, or a result over 500 lines. It also stops when a
+part isn't used by any skill. A skill whose source is deleted gets its `skills/`
+folder removed.
+
+```bash
+factory/build            # rebuild skills/
+factory/build --check    # exit 1 if skills/ differs from what the factory builds
+```
 
 ## Scripts
 

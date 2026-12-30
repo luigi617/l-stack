@@ -1,0 +1,178 @@
+#!/usr/bin/env python3.15
+import argparse
+import re
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SOURCE_FIELDS = {"title", "description"}
+MAX_DESCRIPTION_CHARS = 1024
+MAX_SKILL_LINES = 500
+SKILL_NAME = re.compile(r"[a-z0-9-]{1,64}")
+PART_MARKER = re.compile(r"^\{\{ *([a-z0-9-]+) *\}\}$", re.M)
+SOURCE = re.compile(r"\+\+\+\n(.*?)\n\+\+\+\n+(.*)", re.S)
+YAML_INDICATORS = tuple("[]{}&*!|>%@`#,?-\"'")
+
+
+class SkillError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Skill:
+    name: str
+    title: str
+    description: str
+    body: str
+
+
+def parse_skill(path: Path) -> Skill:
+    name = path.stem
+    if not SKILL_NAME.fullmatch(name):
+        raise SkillError(f"{path}: name must match {SKILL_NAME.pattern}")
+    match = SOURCE.fullmatch(path.read_text())
+    if not match:
+        raise SkillError(f"{path}: must start with a +++ TOML block +++ followed by the body")
+    try:
+        fields = tomllib.loads(match.group(1))
+    except tomllib.TOMLDecodeError as e:
+        raise SkillError(f"{path}: {e}") from None
+    if unknown := fields.keys() - SOURCE_FIELDS:
+        raise SkillError(f"{path}: unknown fields {sorted(unknown)}; allowed: {sorted(SOURCE_FIELDS)}")
+    for field in sorted(SOURCE_FIELDS):
+        if not isinstance(fields.get(field), str) or not fields[field].strip():
+            raise SkillError(f"{path}: {field} must be a non-empty string")
+    skill = Skill(name, fields["title"], fields["description"], match.group(2))
+    validate(path, skill)
+    return skill
+
+
+def validate(path: Path, skill: Skill) -> None:
+    if len(skill.description) > MAX_DESCRIPTION_CHARS:
+        raise SkillError(f"{path}: description is over {MAX_DESCRIPTION_CHARS} characters")
+    if not re.search(r"(?i)\bwhen\b", skill.description):
+        raise SkillError(f"{path}: description must say when to use the skill")
+    if re.search(r"^# ", skill.body, re.M):
+        raise SkillError(f"{path}: the body can't have a '# ' title; the factory writes it from `title`")
+    if not re.search(r"^## Steps$", skill.body, re.M):
+        raise SkillError(f"{path}: the body needs a '## Steps' section")
+
+
+def yaml_value(text: str) -> str:
+    plain_is_safe = not (text.startswith(YAML_INDICATORS) or text.endswith(":")
+                         or ": " in text or " #" in text)
+    if plain_is_safe:
+        return text
+    if '"' not in text and "\\" not in text:
+        return f'"{text}"'
+    raise SkillError(f"description needs YAML escaping; drop the quotes or backslashes: {text!r}")
+
+
+def load_parts(parts_dir: Path) -> dict[str, str]:
+    return {p.stem: p.read_text().strip("\n") for p in sorted(parts_dir.glob("*.md"))}
+
+
+def expand_parts(path: Path, body: str, parts: dict[str, str], used: set[str]) -> str:
+    def replace(marker: re.Match) -> str:
+        name = marker.group(1)
+        if name not in parts:
+            raise SkillError(f"{path}: no part named {name!r} in parts/")
+        used.add(name)
+        return parts[name]
+
+    expanded = PART_MARKER.sub(replace, body)
+    if "{{" in expanded:
+        raise SkillError(f"{path}: put each {{{{ part }}}} marker alone on its own line")
+    return expanded
+
+
+def rules_line(rules_dir: Path) -> str:
+    names = sorted(p.stem for p in rules_dir.glob("*.md"))
+    if not names:
+        raise SkillError(f"no rules in {rules_dir}")
+    installed = " and ".join(f"`~/.claude/rules/l-stack-{name}.md`" for name in names)
+    return (f"> **Follow the l-stack rules throughout this skill:** {installed} "
+            "(in Codex, `~/.codex/AGENTS.md`). Read them first if they aren't already in context; "
+            "where they conflict with the steps below, they win.")
+
+
+def render(path: Path, skill: Skill, header: str, parts: dict[str, str], used: set[str]) -> str:
+    text = (f"---\nname: {skill.name}\ndescription: {yaml_value(skill.description)}\n---\n\n"
+            f"# {skill.name} — {skill.title}\n\n{header}\n\n"
+            f"{expand_parts(path, skill.body, parts, used).strip("\n")}\n")
+    if text.count("\n") > MAX_SKILL_LINES:
+        raise SkillError(f"{path}: the built skill is over {MAX_SKILL_LINES} lines")
+    return text
+
+
+def build(source_dir: Path, rules_dir: Path) -> dict[str, str]:
+    """Returns {skill name: SKILL.md text} for every source in source_dir/skills."""
+    header = rules_line(rules_dir)
+    parts = load_parts(source_dir / "parts")
+    used: set[str] = set()
+    built = {}
+    for path in sorted((source_dir / "skills").glob("*.md")):
+        built[path.stem] = render(path, parse_skill(path), header, parts, used)
+    if not built:
+        raise SkillError(f"no skill sources in {source_dir / 'skills'}")
+    if unused := parts.keys() - used:
+        raise SkillError(f"parts no skill uses: {sorted(unused)}")
+    return built
+
+
+def built_skill_dirs(out_dir: Path) -> set[str]:
+    return {p.parent.name for p in out_dir.glob("*/SKILL.md")}
+
+
+def stale_files(built: dict[str, str], out_dir: Path) -> list[str]:
+    stale = []
+    for name in sorted(built.keys() | built_skill_dirs(out_dir)):
+        target = out_dir / name / "SKILL.md"
+        if name not in built:
+            stale.append(f"{target} has no source")
+        elif not target.is_file() or target.read_text() != built[name]:
+            stale.append(f"{target} is out of date")
+    return stale
+
+
+def write(built: dict[str, str], out_dir: Path) -> None:
+    for name in sorted(built_skill_dirs(out_dir) - built.keys()):
+        skill_dir = out_dir / name
+        if any(p.name != "SKILL.md" for p in skill_dir.iterdir()):
+            raise SkillError(f"{skill_dir} has no source but holds other files; remove it by hand")
+        (skill_dir / "SKILL.md").unlink()
+        skill_dir.rmdir()
+    for name, text in built.items():
+        target = out_dir / name / "SKILL.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Build skills/<name>/SKILL.md from factory/skills/<name>.md and the shared factory/parts/.")
+    parser.add_argument("--check", action="store_true",
+                        help="don't write; exit 1 if any built skill differs from skills/")
+    parser.add_argument("--source", type=Path, default=REPO / "factory", help="factory directory (default: %(default)s)")
+    parser.add_argument("--rules", type=Path, default=REPO / "rules", help="rules directory (default: %(default)s)")
+    parser.add_argument("--out", type=Path, default=REPO / "skills", help="skills directory (default: %(default)s)")
+    args = parser.parse_args()
+    try:
+        built = build(args.source, args.rules)
+        if args.check:
+            if stale := stale_files(built, args.out):
+                print("\n".join(stale + ["run factory/build to rebuild"]), file=sys.stderr)
+                return 1
+            return 0
+        write(built, args.out)
+    except SkillError as e:
+        print(f"factory: {e}", file=sys.stderr)
+        return 1
+    print(f"built {len(built)} skills into {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

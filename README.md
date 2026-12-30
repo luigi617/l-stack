@@ -54,4 +54,28 @@ The skills run these; you can run them too. All take `--help`.
 | `l-stack-comment-lint` | Checks changed code against the comment rules in `personal.md`. |
 | `l-stack-commit-lint -m "<msg>"` | Checks a commit message against Conventional Commits. |
 
+## Trigger evals
+
+Check that each skill fires for the prompts it should, and none fires for small talk:
+
+```bash
+evals/run-trigger-evals              # all cases in evals/triggers.json
+evals/run-trigger-evals --only tdd --runs 3
+```
+
+```
+  PASS  tdd        average_price crashes with ZeroDivisionError when the cart i
+  PASS  review     Review cart.py and tell me what's wrong with it.
+...
+triggers: 21/21 passed  (24s)
+```
+
+A miss shows what fired instead, e.g. `FAIL  tdd  ...  got (none)`.
+
+Each prompt runs `claude -p` with this repo loaded as a plugin, in a temp copy of
+`evals/fixture/`, with read-only tools. It calls the real model: a full run takes
+about 30 seconds and a few dollars. Run it after changing a skill's `description`.
+It runs inside your own Claude Code setup (your rules, CLAUDE.md, and other plugins),
+so results can differ between machines.
+
 How it's built: [ARCHITECTURE.md](ARCHITECTURE.md).

@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+import argparse
+import concurrent.futures
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections import defaultdict
+
+EVALS = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(EVALS)
+PLUGIN = "l-stack"
+NO_SKILL = "(none)"
+MAX_TURNS = 6
+
+
+class BadCases(Exception):
+    pass
+
+
+class RunningProcesses:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.procs = set()
+        self.stopping = False
+
+    def start(self, cmd, cwd, stderr):
+        with self.lock:
+            if self.stopping:
+                raise InterruptedError("stopped")
+            proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=stderr, encoding="utf-8", errors="replace", start_new_session=True)
+            self.procs.add(proc)
+            return proc
+
+    def finish(self, proc):
+        kill_group(proc)
+        proc.wait()
+        with self.lock:
+            self.procs.discard(proc)
+
+    def stop_all(self):
+        with self.lock:
+            self.stopping = True
+            for proc in self.procs:
+                kill_group(proc)
+
+
+def skill_names():
+    skills = os.path.join(REPO, "skills")
+    return {d for d in os.listdir(skills) if os.path.isfile(os.path.join(skills, d, "SKILL.md"))}
+
+
+def load_cases(path, only):
+    try:
+        with open(path, encoding="utf-8") as f:
+            cases = json.load(f)
+    except (OSError, ValueError) as e:
+        raise BadCases(f"can't read {path}: {e}")
+    if not isinstance(cases, list):
+        raise BadCases(f"{path}: expected a JSON list of cases")
+    valid = skill_names()
+    if only:
+        unknown = sorted(set(only) - valid - {NO_SKILL})
+        if unknown:
+            raise BadCases(f"unknown --only {', '.join(unknown)}; use one of: "
+                           f"{', '.join(sorted(valid) + [NO_SKILL])}")
+    prompts = [c.get("prompt") for c in cases if isinstance(c, dict)]
+    if len(prompts) != len(set(map(str, prompts))):
+        raise BadCases(f"{path}: duplicate prompts")
+    for i, case in enumerate(cases):
+        if not (isinstance(case, dict) and isinstance(case.get("prompt"), str) and case["prompt"]
+                and "expect" in case and (case["expect"] is None or case["expect"] in valid)):
+            raise BadCases(f"{path}: case {i} needs a non-empty string \"prompt\" and an \"expect\" "
+                           f"that is null or one of: {', '.join(sorted(valid))}")
+    if only:
+        cases = [c for c in cases if (c["expect"] or NO_SKILL) in only]
+    return cases
+
+
+def skill_label(name):
+    if not name:
+        return NO_SKILL
+    return name[len(PLUGIN) + 1:] if name.startswith(PLUGIN + ":") else f"{name} (not {PLUGIN})"
+
+
+def first_skill(lines, plugin_dir=REPO):
+    """Returns (skill name or None, error or None) from a stream-json transcript."""
+    finished = saw_init = False
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "system" and event.get("subtype") == "init":
+            saw_init = True
+            error = plugin_error(event.get("plugins", []), plugin_dir)
+            if error:
+                return None, error
+        elif event.get("type") in ("assistant", "result") and not saw_init:
+            return None, "no init event, so the plugin source can't be checked"
+        elif event.get("type") == "assistant":
+            for block in event.get("message", {}).get("content", []):
+                if block.get("type") == "tool_use" and block.get("name") == "Skill":
+                    skill = (block.get("input") or {}).get("skill")
+                    if not isinstance(skill, str) or not skill:
+                        return None, "Skill call without a skill name"
+                    return skill, None
+        elif event.get("type") == "result":
+            finished = True
+            if event.get("subtype") == "error_max_turns":
+                return None, f"no answer within {MAX_TURNS} turns"
+            if event.get("subtype") != "success" or event.get("is_error"):
+                return None, event.get("result") or event.get("subtype") or "claude reported an error"
+    return None, None if finished else "claude exited without a result"
+
+
+def plugin_error(plugins, plugin_dir):
+    entries = [p for p in plugins if p.get("name") == PLUGIN]
+    if any(not p.get("path") for p in entries):
+        return f"{PLUGIN} loaded from an unknown path"
+    paths = [os.path.realpath(p["path"]) for p in entries]
+    expected = os.path.realpath(plugin_dir)
+    if expected not in paths:
+        return f"{PLUGIN} not loaded from {plugin_dir}"
+    others = [p for p in paths if p != expected]
+    if others:
+        return f"{PLUGIN} also loaded from {others[0]}; disable the installed copy"
+    return None
+
+
+def last_line(file):
+    file.seek(0)
+    lines = [ln.strip() for ln in file.read().decode(errors="replace").splitlines() if ln.strip()]
+    return lines[-1] if lines else ""
+
+
+def kill_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def make_workdir():
+    workdir = tempfile.mkdtemp(prefix="l-stack-trigger-")
+    env = {**os.environ, "GIT_AUTHOR_NAME": "eval", "GIT_AUTHOR_EMAIL": "eval@example.com",
+           "GIT_COMMITTER_NAME": "eval", "GIT_COMMITTER_EMAIL": "eval@example.com"}
+    try:
+        shutil.copytree(os.path.join(EVALS, "fixture"), workdir, dirs_exist_ok=True)
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "-m", "init"]):
+            subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=workdir, env=env,
+                           check=True, capture_output=True)
+    except BaseException:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise
+    return workdir
+
+
+def claude_command(claude, prompt, model):
+    # Read-only tools only, so a prompt like "ship it" can't change anything.
+    cmd = [claude, "-p", prompt, "--plugin-dir", REPO, "--output-format", "stream-json", "--verbose",
+           "--permission-mode", "dontAsk", "--tools", "Skill,Read,Glob,Grep",
+           "--no-session-persistence", "--strict-mcp-config", "--max-turns", str(MAX_TURNS)]
+    return cmd + (["--model", model] if model else [])
+
+
+def run_case(case, claude, model, timeout, running):
+    workdir = proc = None
+    stderr = tempfile.TemporaryFile()
+    try:
+        workdir = make_workdir()
+        proc = running.start(claude_command(claude, case["prompt"], model), workdir, stderr)
+        timed_out = threading.Event()
+        timer = threading.Timer(timeout, lambda: (timed_out.set(), kill_group(proc)))
+        timer.start()
+        try:
+            skill, error = first_skill(proc.stdout)
+        finally:
+            timer.cancel()
+        if timed_out.is_set():
+            return NO_SKILL, f"timed out after {timeout}s"
+        if error and error.startswith("claude exited"):
+            proc.wait()
+            reason = last_line(stderr)
+            error += f": {reason}" if reason else ""
+        return skill_label(skill), error
+    except (OSError, subprocess.CalledProcessError) as e:
+        return NO_SKILL, f"setup failed: {e}"
+    except Exception as e:
+        return NO_SKILL, f"runner error: {e!r}"
+    finally:
+        if proc:
+            running.finish(proc)
+        if workdir:
+            shutil.rmtree(workdir, ignore_errors=True)
+        stderr.close()
+
+
+def run_all(cases, args):
+    running = RunningProcesses()
+    results = []
+    pool = concurrent.futures.ThreadPoolExecutor(args.jobs)
+    futures = {pool.submit(run_case, case, args.claude, args.model, args.timeout, running): case
+               for case in cases for _ in range(args.runs)}
+    try:
+        for future in concurrent.futures.as_completed(futures):
+            case = futures[future]
+            got, error = future.result()
+            expected = case["expect"] or NO_SKILL
+            passed = error is None and got == expected
+            results.append({"prompt": case["prompt"], "expect": expected, "got": got,
+                            "error": error, "passed": passed})
+            status = "PASS" if passed else ("ERROR" if error else "FAIL")
+            detail = f"  ({error})" if error else ("" if passed else f"  got {got}")
+            print(f"  {status:5} {expected:10} {case['prompt'][:60]}{detail}", flush=True)
+        interrupted = False
+    except KeyboardInterrupt:
+        interrupted = True
+        running.stop_all()
+        print("\ninterrupted: stopping remaining runs", flush=True)
+    pool.shutdown(wait=True, cancel_futures=True)
+    return results, interrupted
+
+
+def print_summary(cases, results, runs):
+    if runs > 1:
+        by_prompt = defaultdict(list)
+        for r in results:
+            by_prompt[r["prompt"]].append(r["passed"])
+        print("\nper case:")
+        for case in cases:
+            outcomes = by_prompt.get(case["prompt"], [])
+            print(f"  {sum(outcomes)}/{len(outcomes)}  {case['prompt'][:60]}")
+    if not results:
+        return
+    by_skill = defaultdict(lambda: [0, 0])
+    for r in results:
+        by_skill[r["expect"]][0] += r["passed"]
+        by_skill[r["expect"]][1] += 1
+    print("\nper skill:")
+    for skill in sorted(by_skill):
+        passed, total = by_skill[skill]
+        print(f"  {skill:10} {passed}/{total}")
+
+
+def interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def main():
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, interrupt)
+    p = argparse.ArgumentParser(description="Check that each prompt in triggers.json makes Claude Code "
+                                            "invoke the expected l-stack skill.")
+    p.add_argument("--cases", default=os.path.join(EVALS, "triggers.json"), help="cases file (default: %(default)s)")
+    p.add_argument("--only", action="append", metavar="SKILL",
+                   help=f"only run cases expecting this skill; repeatable; use {NO_SKILL!r} for no-skill cases")
+    p.add_argument("--runs", type=int, default=1, help="runs per case (default 1)")
+    p.add_argument("--jobs", type=int, default=4, help="parallel runs (default 4)")
+    p.add_argument("--timeout", type=int, default=180, help="seconds per run (default 180)")
+    p.add_argument("--model", help="model to pass to claude")
+    p.add_argument("--claude", default="claude", help="claude binary (default: claude)")
+    p.add_argument("--json", metavar="FILE", help="also write per-run results to FILE")
+    args = p.parse_args()
+    if args.runs < 1 or args.jobs < 1 or args.timeout < 1:
+        p.error("--runs, --jobs and --timeout must be at least 1")
+    claude = shutil.which(args.claude)
+    if not claude:
+        print(f"run-trigger-evals: {args.claude!r} not found", file=sys.stderr)
+        return 2
+    args.claude = os.path.abspath(claude)
+    try:
+        cases = load_cases(args.cases, args.only)
+    except BadCases as e:
+        print(f"run-trigger-evals: {e}", file=sys.stderr)
+        return 2
+    if not cases:
+        print("run-trigger-evals: no cases to run", file=sys.stderr)
+        return 2
+
+    json_file = None
+    if args.json:
+        try:
+            json_file = open(args.json, "w", encoding="utf-8")
+        except OSError as e:
+            print(f"run-trigger-evals: can't write {args.json}: {e}", file=sys.stderr)
+            return 2
+    started = time.monotonic()
+    results, interrupted = run_all(cases, args)
+    print_summary(cases, results, args.runs)
+    passed = sum(r["passed"] for r in results)
+    print(f"triggers: {passed}/{len(results)} passed  ({time.monotonic() - started:.0f}s)")
+    if json_file:
+        with json_file:
+            json.dump(results, json_file, indent=2)
+    if interrupted:
+        return 130
+    return 0 if passed == len(results) else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

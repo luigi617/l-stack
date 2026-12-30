@@ -39,7 +39,10 @@ else, and replaces dangling links, which is what you get after moving the repo.
 Finds the nearest project directory (up to the git top level) and picks commands in
 this order: `.l-stack-verify` (`step: command` lines), Brazil `Config`, Makefile
 targets, then package.json / Cargo / Go / Python / Gradle / Maven. Python linters run
-only when configured. Steps run in order `build, typecheck, lint, test`; a failed
+only when configured; `ruff format --check` runs too when the project uses ruff format.
+Python tests use the project's script (`scripts/ci/run-tests`, `scripts/test`, ...)
+when one exists, else `pytest`, skipping `tests/integration` and `tests/e2e` unless
+`testpaths` is set. Steps run in order `build, typecheck, lint, test`; a failed
 build skips the rest. Output goes to per-step logs in a temp dir; the terminal shows
 only PASS/FAIL and failing lines. A timeout kills the whole process group.
 Exit 0 = all pass, 1 = a step failed, 2 = nothing to run or bad input.

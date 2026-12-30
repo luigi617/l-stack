@@ -399,6 +399,39 @@ class VerifyTest(TempDirTest):
         r = self.run_cmd([tool("l-stack-verify"), "--dry-run", self.tmp], env=env)
         self.assertIn("flake8", r.stdout)
 
+    def python_dry_run(self, pyproject, *files):
+        stubs = os.path.join(self.tmp, "stubbin")
+        for name in ("pytest", "ruff"):
+            os.chmod(self.write(f"stubbin/{name}", "#!/bin/sh\nexit 0\n"), 0o755)
+        repo = self.make_repo("py")
+        self.write("py/pyproject.toml", pyproject)
+        for rel in ("tests/unit", "tests/functional", "tests/integration"):
+            self.write(f"py/{rel}/test_x.py", "")
+        for rel, content in files:
+            os.chmod(self.write(f"py/{rel}", content), 0o755)
+        env = {**self.env, "PATH": stubs + os.pathsep + self.env["PATH"]}
+        return self.run_cmd([tool("l-stack-verify"), "--dry-run", repo], env=env).stdout
+
+    def test_python_prefers_project_test_script(self):
+        out = self.python_dry_run("[tool.ruff]\n", ("scripts/ci/run-tests", "#!/bin/sh\npytest tests/unit\n"))
+        self.assertIn("scripts/ci/run-tests", out)
+        self.assertNotIn("pytest", out)
+
+    def test_python_pytest_skips_integration_tests(self):
+        out = self.python_dry_run("[project]\nname = 'x'\n")
+        self.assertIn("pytest -q --ignore=tests/integration", out)
+        out = self.python_dry_run("[tool.pytest.ini_options]\ntestpaths = ['tests/unit']\n")
+        self.assertRegex(out, r"pytest -q\s")
+        self.assertNotIn("--ignore", out)
+
+    def test_ruff_format_checked_when_project_uses_it(self):
+        out = self.python_dry_run("[tool.ruff]\n")
+        self.assertIn("ruff check .", out)
+        self.assertNotIn("ruff format", out)
+        hooks = "repos:\n- repo: https://github.com/astral-sh/ruff-pre-commit\n  hooks:\n  - id: ruff\n  - id: ruff-format\n"
+        out = self.python_dry_run("[tool.ruff]\n", (".pre-commit-config.yaml", hooks))
+        self.assertIn("ruff check . && ruff format --check .", out)
+
     def test_falls_back_to_git_toplevel(self):
         repo = self.run_cmd(["git", "init", "-q"], cwd=self.tmp)
         self.assertEqual(repo.returncode, 0)

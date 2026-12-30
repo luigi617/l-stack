@@ -95,6 +95,19 @@ def go_steps(root):
     return [("build", "go build ./...", "go.mod"), ("lint", "go vet ./...", "go.mod"), ("test", "go test ./...", "go.mod")]
 
 
+PYTHON_TEST_SCRIPTS = ["script/test", "scripts/test", "scripts/run-tests", "scripts/ci/test", "scripts/ci/run-tests"]
+SLOW_TEST_DIRS = ["tests/integration", "tests/e2e", "test/integration", "test/e2e"]
+
+
+def pytest_command(root, prefix):
+    configs = [read(os.path.join(root, f)) for f in ("pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini")]
+    if any("testpaths" in text for text in configs):
+        return f"{prefix}pytest -q"
+    # Integration and e2e suites often need credentials or the network.
+    ignores = [f" --ignore={d}" for d in SLOW_TEST_DIRS if os.path.isdir(os.path.join(root, d))]
+    return f"{prefix}pytest -q" + "".join(ignores)
+
+
 def python_steps(root):
     markers = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"]
     if not any(os.path.isfile(os.path.join(root, m)) for m in markers):
@@ -106,16 +119,25 @@ def python_steps(root):
     ruff_configured = "[tool.ruff" in pyproject or exists("ruff.toml") or exists(".ruff.toml")
     flake8_configured = exists(".flake8") or any(
         "[flake8]" in read(os.path.join(root, f)) for f in ("setup.cfg", "tox.ini"))
+    uses_ruff_format = "[tool.ruff.format" in pyproject or "ruff-format" in read(
+        os.path.join(root, ".pre-commit-config.yaml"))
     if ruff_configured and (have("ruff") or prefix):
-        steps.append(("lint", f"{prefix}ruff check .", "ruff config"))
+        cmd = f"{prefix}ruff check ."
+        if uses_ruff_format:
+            cmd += f" && {prefix}ruff format --check ."
+        steps.append(("lint", cmd, "ruff config"))
     elif flake8_configured and (have("flake8") or prefix):
         steps.append(("lint", f"{prefix}flake8", "flake8 config"))
     if ("[tool.mypy" in pyproject or os.path.isfile(os.path.join(root, "mypy.ini"))) and (have("mypy") or prefix):
         steps.append(("typecheck", f"{prefix}mypy .", "mypy config"))
     has_tests = os.path.isdir(os.path.join(root, "tests")) or os.path.isdir(os.path.join(root, "test")) \
         or "[tool.pytest" in pyproject or os.path.isfile(os.path.join(root, "pytest.ini"))
-    if has_tests and (have("pytest") or prefix):
-        steps.append(("test", f"{prefix}pytest -q", "pytest"))
+    test_script = next((t for t in PYTHON_TEST_SCRIPTS if os.access(os.path.join(root, t), os.X_OK)
+                        and os.path.isfile(os.path.join(root, t))), None)
+    if test_script:
+        steps.append(("test", f"./{test_script}", "project test script"))
+    elif has_tests and (have("pytest") or prefix):
+        steps.append(("test", pytest_command(root, prefix), "pytest"))
     return steps
 
 

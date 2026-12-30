@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement a feature or change in code — understand the requirement, plan, build it in the codebase's style, test it, and verify. Use when the user asks to add, build, create, or change functionality (not for bug fixes — use tdd).
+description: Implement a feature or change in code — understand the requirement, plan, build it in the codebase's style, test it, and verify. Use when the user asks to add, build, create, or change functionality (not for bug fixes — use the `tdd` skill).
 ---
 
 # implement — build a feature or change

@@ -35,6 +35,7 @@ Invoke in Claude Code as `/l-stack:<name>`, or let the agent pick them up automa
 | `explain` | Explain how code or a document works, with references. |
 | `write` | Write or rewrite docs: READMEs, design docs, how-tos, runbooks. |
 | `research` | Deep research across web, internal docs, and code, with a cited report. |
+| `improve-me` | Look back at the session and file l-stack improvement issues, after you confirm. |
 
 ## Rules
 

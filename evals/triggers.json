@@ -25,6 +25,11 @@
   {"prompt": "Research the best ways to store discount codes: CSV vs SQLite vs a hosted service. Compare them with sources.", "expect": "research"},
   {"prompt": "Do a deep dive on how big e-commerce sites prevent discount code abuse.", "expect": "research"},
 
+  {"prompt": "Look back at how l-stack worked in this session and tell the l-stack repo what to improve.", "expect": "improve-me"},
+  {"prompt": "Do a quick retro on the l-stack skills we used today and file improvement issues.", "expect": "improve-me"},
+
+  {"prompt": "Improve apply_discount so it never returns a negative total.", "expect": "tdd"},
+
   {"prompt": "What is 17 times 23?", "expect": null},
   {"prompt": "Say hi.", "expect": null}
 ]

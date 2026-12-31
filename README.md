@@ -42,8 +42,8 @@ tests fail if `skills/` was edited by hand.
 |---|---|
 | `tdd` | Fix a bug test-first: reproduce it with a failing test, then make the smallest fix. |
 | `implement` | Build a feature, then loop: fresh-subagent review → fix → review until clean. |
-| `review` | Review code or docs in a fresh subagent and get ranked, verified findings. |
-| `ship` | Check, commit (Conventional Commits), push, and open a PR/CR. |
+| `review` | Review code or docs in a fresh subagent and get ranked, verified findings; checks bug fixes for real. |
+| `ship` | Check, commit (in the repo's style, else Conventional Commits), push, open a PR/CR, and read it back. |
 | `explain` | Explain how code or a document works, with references. |
 | `write` | Write or rewrite docs: READMEs, design docs, how-tos, runbooks. |
 | `research` | Deep research across web, internal docs, and code, with a cited report. |
@@ -53,7 +53,8 @@ tests fail if `skills/` was edited by hand.
 
 Loaded in every session:
 
-- `rules/personal.md`: code style, comments, commit messages, PR/CR descriptions.
+- `rules/personal.md`: code style, comments, commit messages, PR/CR descriptions,
+  ticket and issue comments, and no AI attribution.
 - `rules/universal.md`: if anything in l-stack doesn't work, file an issue at
   https://github.com/luigi617/l-stack/issues.
 
@@ -63,7 +64,7 @@ The skills run these; you can run them too. All take `--help`.
 
 | Command | What it does |
 |---|---|
-| `l-stack-verify` | Runs the project's build, typecheck, lint, and tests; prints only pass/fail and the failing lines. |
+| `l-stack-verify` | Runs the project's build, typecheck, lint, and tests; prints only pass/fail/skip and the failing lines. |
 | `l-stack-comment-lint` | Checks changed code against the comment rules in `personal.md`. |
 | `l-stack-commit-lint -m "<msg>"` | Checks a commit message against Conventional Commits. |
 

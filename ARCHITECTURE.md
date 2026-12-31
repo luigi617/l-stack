@@ -90,14 +90,19 @@ factory/build --check    # exit 1 if skills/ differs from what the factory build
 ### `l-stack-verify`
 Finds the nearest project directory (up to the git top level) and picks commands in
 this order: `.l-stack-verify` (`step: command` lines), Brazil `Config`, Makefile
-targets, then package.json / Cargo / Go / Python / Gradle / Maven. Python linters run
-only when configured; `ruff format --check` runs too when the project uses ruff format.
+targets, then package.json / Cargo / Go / Python / Gradle / Maven. Python linters
+run only when configured: ruff or flake8, ruff first, falling back to flake8 if ruff
+isn't installed. `ruff format --check` runs too when the project uses ruff format.
 Python tests use the project's script (`scripts/ci/run-tests`, `scripts/test`, ...)
 when one exists, else `pytest`, skipping `tests/integration` and `tests/e2e` unless
-`testpaths` is set. Steps run in order `build, typecheck, lint, test`; a failed
-build skips the rest. Output goes to per-step logs in a temp dir; the terminal shows
-only PASS/FAIL and failing lines. A timeout kills the whole process group.
-Exit 0 = all pass, 1 = a step failed, 2 = nothing to run or bad input.
+`testpaths` is set. A Python tool that's configured but not installed shows as
+`SKIP` with the reason, and a folder with only skipped steps counts as the project
+directory only if no folder above it has a step that runs. Steps run in order
+`build, typecheck, lint, test`; a failed build skips the rest. Output goes to
+per-step logs in a temp dir; the terminal shows only PASS/FAIL/SKIP lines and
+failing lines, plus a note when a missing tool was skipped. A timeout kills the
+whole process group. Exit 0 = no step failed (skipped steps don't fail the run), 1 =
+a step failed, 2 = nothing to run or bad input.
 
 ### `l-stack-comment-lint`
 Line-based comment scanner per language family (Python uses `tokenize` and `ast`).

@@ -121,23 +121,40 @@ def python_steps(root):
         "[flake8]" in read(os.path.join(root, f)) for f in ("setup.cfg", "tox.ini"))
     uses_ruff_format = "[tool.ruff.format" in pyproject or "ruff-format" in read(
         os.path.join(root, ".pre-commit-config.yaml"))
-    if ruff_configured and (have("ruff") or prefix):
+
+    def first_installed(step, candidates):
+        """Adds the first (tool, cmd, source) whose tool is installed, else a skip naming them all."""
+        for tool, cmd, source in candidates:
+            if have(tool) or prefix:
+                steps.append((step, cmd, source))
+                return
+        if len(candidates) == 1:
+            tool, _, source = candidates[0]
+            steps.append((step, None, f"{source}, but {tool} isn't installed"))
+        elif candidates:
+            tools = ", ".join(tool for tool, _, _ in candidates)
+            sources = " and ".join(source for _, _, source in candidates)
+            steps.append((step, None, f"{sources}, but none of {tools} is installed"))
+
+    linters = []
+    if ruff_configured:
         cmd = f"{prefix}ruff check ."
         if uses_ruff_format:
             cmd += f" && {prefix}ruff format --check ."
-        steps.append(("lint", cmd, "ruff config"))
-    elif flake8_configured and (have("flake8") or prefix):
-        steps.append(("lint", f"{prefix}flake8", "flake8 config"))
-    if ("[tool.mypy" in pyproject or os.path.isfile(os.path.join(root, "mypy.ini"))) and (have("mypy") or prefix):
-        steps.append(("typecheck", f"{prefix}mypy .", "mypy config"))
+        linters.append(("ruff", cmd, "ruff config"))
+    if flake8_configured:
+        linters.append(("flake8", f"{prefix}flake8", "flake8 config"))
+    first_installed("lint", linters)
+    if "[tool.mypy" in pyproject or os.path.isfile(os.path.join(root, "mypy.ini")):
+        first_installed("typecheck", [("mypy", f"{prefix}mypy .", "mypy config")])
     has_tests = os.path.isdir(os.path.join(root, "tests")) or os.path.isdir(os.path.join(root, "test")) \
         or "[tool.pytest" in pyproject or os.path.isfile(os.path.join(root, "pytest.ini"))
     test_script = next((t for t in PYTHON_TEST_SCRIPTS if os.access(os.path.join(root, t), os.X_OK)
                         and os.path.isfile(os.path.join(root, t))), None)
     if test_script:
         steps.append(("test", f"./{test_script}", "project test script"))
-    elif has_tests and (have("pytest") or prefix):
-        steps.append(("test", pytest_command(root, prefix), "pytest"))
+    elif has_tests:
+        first_installed("test", [("pytest", pytest_command(root, prefix), "Python tests")])
     return steps
 
 
@@ -157,6 +174,8 @@ def detect(root):
     steps = []
     for finder in (node_steps, rust_steps, go_steps, python_steps, jvm_steps):
         steps.extend(finder(root))
+    runnable = {name for name, cmd, _ in steps if cmd}
+    steps = [s for s in steps if s[1] or s[0] not in runnable]
     rank = {s: i for i, s in enumerate(STEP_ORDER)}
     return sorted(steps, key=lambda s: rank.get(s[0], len(STEP_ORDER)))
 
@@ -164,13 +183,16 @@ def detect(root):
 def find_root(start):
     r = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=start, capture_output=True, text=True)
     top = os.path.realpath(r.stdout.strip()) if r.returncode == 0 else None
-    d = start
+    d, first_with_skips = start, None
     while True:
-        if detect(d):
+        steps = detect(d)
+        if any(cmd for _, cmd, _ in steps):
             return d
+        if steps and not first_with_skips:
+            first_with_skips = d
         parent = os.path.dirname(d)
         if not top or os.path.realpath(d) == top or parent == d:
-            return start
+            return first_with_skips or start
         d = parent
 
 
@@ -204,6 +226,10 @@ def run_step(index, name, cmd, root, log_dir, timeout):
     return code, time.time() - start, log_path
 
 
+def print_skip(name, reason):
+    print(f"  SKIP {name:<9} ({reason})")
+
+
 def main():
     p = argparse.ArgumentParser(
         prog="l-stack-verify",
@@ -230,23 +256,36 @@ def main():
         if not steps:
             print(f"verify: none of the requested steps ({args.steps}) exist; detected: {detected}")
             return 2
-    if not steps:
-        print(f"verify: no build/lint/test commands detected in {root}")
-        print(f"add a {OVERRIDE_FILE} file with lines like 'test: make test' to define them")
+    if not any(cmd for _, cmd, _ in steps):
+        if steps:
+            print(f"verify: {root}")
+        for name, _, reason in steps:
+            print_skip(name, reason)
+        if steps:
+            print(f"verify: nothing to run in {root}")
+            print(f"install the tools above, or define commands in a {OVERRIDE_FILE} file")
+        else:
+            print(f"verify: no build/lint/test commands detected in {root}")
+            print(f"add a {OVERRIDE_FILE} file with lines like 'test: make test' to define them")
         return 2
 
     print(f"verify: {root}")
     if args.dry_run:
         for name, cmd, source in steps:
-            print(f"  {name:<9} {cmd}   [{source}]")
+            print(f"  {name:<9} {cmd}   [{source}]" if cmd else f"  {name:<9} (skipped: {source})")
         return 0
 
     log_dir = tempfile.mkdtemp(prefix=f"l-stack-verify-{os.path.basename(root)}-")
-    passed = failed = skipped = 0
+    passed = failed = skipped = missing_tools = 0
     build_failed = False
-    for index, (name, cmd, _) in enumerate(steps, 1):
+    for index, (name, cmd, source) in enumerate(steps, 1):
+        if not cmd:
+            print_skip(name, source)
+            skipped += 1
+            missing_tools += 1
+            continue
         if build_failed:
-            print(f"  SKIP {name:<9} (build failed)")
+            print_skip(name, "build failed")
             skipped += 1
             continue
         code, secs, log_path = run_step(index, name, cmd, root, log_dir, args.timeout)
@@ -261,6 +300,8 @@ def main():
         for ln in excerpt(log_path, args.excerpt):
             print(f"       | {ln}")
     print(f"verify: {passed} passed, {failed} failed, {skipped} skipped  (logs: {log_dir})")
+    if missing_tools:
+        print("verify: skipped checks did not run; install the tools or report them as not run")
     return 1 if failed else 0
 
 

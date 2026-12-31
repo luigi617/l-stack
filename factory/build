@@ -1,94 +1,60 @@
 #!/usr/bin/env python3.15
 import argparse
+import importlib.util
 import re
 import sys
-import tomllib
-from dataclasses import dataclass
+import traceback
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
-SOURCE_FIELDS = {"title", "description"}
+sys.dont_write_bytecode = True
+FACTORY = Path(__file__).resolve().parent
+sys.path.insert(0, str(FACTORY))
+
+from model import SkillError, Skill, count_steps, prose_lines, render_body  # noqa: E402
+
+REPO = FACTORY.parent
 MAX_DESCRIPTION_CHARS = 1024
 MAX_SKILL_LINES = 500
 SKILL_NAME = re.compile(r"[a-z0-9-]{1,64}")
-PART_MARKER = re.compile(r"\{\{ *([a-z0-9-]+) *\}\}")
-INLINE_CODE = re.compile(r"(`+).*?\1")
-FENCE_OPEN = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})")
-SOURCE = re.compile(r"\+\+\+\n(.*?)\n\+\+\+\n+(.*)", re.S)
 YAML_INDICATORS = tuple("[]{}&*!|>%@`#,?-\"'")
 
 
-class SkillError(Exception):
-    pass
-
-
-@dataclass(frozen=True)
-class Skill:
-    name: str
-    title: str
-    description: str
-    body: str
-
-
-def parse_skill(path: Path) -> Skill:
-    name = path.stem
-    if not SKILL_NAME.fullmatch(name):
-        raise SkillError(f"{path}: name must match {SKILL_NAME.pattern}")
-    match = SOURCE.fullmatch(path.read_text())
-    if not match:
-        raise SkillError(f"{path}: must start with a +++ TOML block +++ followed by the body")
+def load_skill(path: Path) -> Skill:
+    if not SKILL_NAME.fullmatch(path.stem):
+        raise SkillError(f"{path}: the file name is the skill name and must match {SKILL_NAME.pattern}")
+    spec = importlib.util.spec_from_file_location(f"skill_{path.stem.replace('-', '_')}", path)
+    module = importlib.util.module_from_spec(spec)
     try:
-        fields = tomllib.loads(match.group(1))
-    except tomllib.TOMLDecodeError as e:
-        raise SkillError(f"{path}: {e}") from None
-    if unknown := fields.keys() - SOURCE_FIELDS:
-        raise SkillError(f"{path}: unknown fields {sorted(unknown)}; allowed: {sorted(SOURCE_FIELDS)}")
-    for field in sorted(SOURCE_FIELDS):
-        value = fields.get(field)
-        if not isinstance(value, str) or not value or value != value.strip() or re.search(r"[\n\t]", value):
-            raise SkillError(f"{path}: {field} must be a one-line string with no tabs or outer spaces")
-    skill = Skill(name, fields["title"], fields["description"], match.group(2))
-    validate(path, skill)
+        spec.loader.exec_module(module)
+    except SkillError as e:
+        raise SkillError(f"{path}:{source_line(path, e)}: {e}") from None
+    except Exception as e:
+        raise SkillError(f"{path}:{source_line(path, e)} failed to load:\n"
+                         f"{traceback.format_exc(limit=-3)}") from None
+    skill = getattr(module, "skill", None)
+    if not isinstance(skill, Skill):
+        raise SkillError(f"{path}: must define `skill = Skill(...)`")
+    validate_fields(path, skill)
     return skill
 
 
-def lines_with_fences(path: Path, text: str) -> list[tuple[str, bool]]:
-    """Returns (line, is inside a ``` or ~~~ code block, fence lines included), at any indent."""
-    lines, closing_fence = [], None
-    for line in text.split("\n"):
-        if closing_fence:
-            lines.append((line, True))
-            if closing_fence.fullmatch(line):
-                closing_fence = None
-        elif opening := FENCE_OPEN.match(line):
-            fence = opening.group(1)
-            closing_fence = re.compile(rf"\s*{re.escape(fence[0])}{{{len(fence)},}}\s*")
-            lines.append((line, True))
-        else:
-            lines.append((line, False))
-    if closing_fence:
-        raise SkillError(f"{path}: a code block is never closed")
-    return lines
+def source_line(path: Path, error: Exception) -> int | str:
+    """The line in the skill module where the error started, for the message."""
+    frames = [f for f in traceback.extract_tb(error.__traceback__) if Path(f.filename).resolve() == path.resolve()]
+    return frames[-1].lineno if frames else "?"
 
 
-def prose(path: Path, text: str) -> str:
-    return "\n".join(line for line, fenced in lines_with_fences(path, text) if not fenced)
-
-
-def has_part_marker(prose_text: str) -> bool:
-    return bool(PART_MARKER.search(INLINE_CODE.sub("", prose_text)))
-
-
-def validate(path: Path, skill: Skill) -> None:
+def validate_fields(path: Path, skill: Skill) -> None:
+    for field in ("title", "description"):
+        value = getattr(skill, field)
+        if not isinstance(value, str) or not value or value != value.strip() or re.search(r"[\n\t]", value):
+            raise SkillError(f"{path}: {field} must be a one-line string with no tabs or outer spaces")
     if len(skill.description) > MAX_DESCRIPTION_CHARS:
         raise SkillError(f"{path}: description is over {MAX_DESCRIPTION_CHARS} characters")
     if not re.search(r"(?i)\bwhen\b", skill.description):
         raise SkillError(f"{path}: description must say when to use the skill")
-    body_prose = prose(path, skill.body)
-    if re.search(r"^# ", body_prose, re.M):
-        raise SkillError(f"{path}: the body can't have a '# ' title; the factory writes it from `title`")
-    if not re.search(r"^## Steps$", body_prose, re.M):
-        raise SkillError(f"{path}: the body needs a '## Steps' section")
+    if count_steps(skill.body) != 1:
+        raise SkillError(f"{path}: a skill needs exactly one Steps block")
 
 
 def yaml_value(path: Path, text: str) -> str:
@@ -103,35 +69,6 @@ def yaml_value(path: Path, text: str) -> str:
     raise SkillError(f"{path}: description needs YAML escaping; don't mix ' with \" or \\")
 
 
-def load_parts(parts_dir: Path) -> dict[str, str]:
-    parts = {}
-    for path in sorted(parts_dir.glob("*.md")):
-        text = path.read_text().strip("\n")
-        part_prose = prose(path, text)
-        if re.search(r"^# ", part_prose, re.M):
-            raise SkillError(f"{path}: a part can't have a '# ' title")
-        if has_part_marker(part_prose):
-            raise SkillError(f"{path}: a part can't use {{{{ part }}}} markers")
-        parts[path.stem] = text
-    return parts
-
-
-def expand_parts(path: Path, body: str, parts: dict[str, str], used: set[str]) -> str:
-    expanded = []
-    for line, fenced in lines_with_fences(path, body):
-        marker = PART_MARKER.fullmatch(line)
-        if fenced or not (marker or has_part_marker(line)):
-            expanded.append(line)
-        elif not marker:
-            raise SkillError(f"{path}: put each {{{{ part }}}} marker alone on its own line, not indented, outside code blocks")
-        elif marker.group(1) not in parts:
-            raise SkillError(f"{path}: no part named {marker.group(1)!r} in parts/")
-        else:
-            used.add(marker.group(1))
-            expanded.append(parts[marker.group(1)])
-    return "\n".join(expanded)
-
-
 def rules_line(rules_dir: Path) -> str:
     names = sorted(p.stem for p in rules_dir.glob("*.md"))
     if not names:
@@ -142,27 +79,28 @@ def rules_line(rules_dir: Path) -> str:
             "where they conflict with the steps below, they win.")
 
 
-def render(path: Path, skill: Skill, header: str, parts: dict[str, str], used: set[str]) -> str:
-    text = (f"---\nname: {skill.name}\ndescription: {yaml_value(path, skill.description)}\n---\n\n"
-            f"# {skill.name} — {skill.title}\n\n{header}\n\n"
-            f"{expand_parts(path, skill.body, parts, used).strip("\n")}\n")
+def render(path: Path, skill: Skill, header: str) -> str:
+    try:
+        body = render_body(skill)
+        lines = prose_lines(body)
+    except SkillError as e:
+        raise SkillError(f"{path}: {e}") from None
+    if any(line.startswith("# ") for line in lines):
+        raise SkillError(f"{path}: the body can't have a '# ' title; the factory writes it from `title`")
+    name = path.stem
+    text = (f"---\nname: {name}\ndescription: {yaml_value(path, skill.description)}\n---\n\n"
+            f"# {name} — {skill.title}\n\n{header}\n\n{body}\n")
     if text.count("\n") > MAX_SKILL_LINES:
         raise SkillError(f"{path}: the built skill is over {MAX_SKILL_LINES} lines")
     return text
 
 
-def build(source_dir: Path, rules_dir: Path) -> dict[str, str]:
-    """Returns {skill name: SKILL.md text} for every source in source_dir/skills."""
+def build(skills_dir: Path, rules_dir: Path) -> dict[str, str]:
+    """Returns {skill name: SKILL.md text} for every skills_dir/<name>.py."""
     header = rules_line(rules_dir)
-    parts = load_parts(source_dir / "parts")
-    used: set[str] = set()
-    built = {}
-    for path in sorted((source_dir / "skills").glob("*.md")):
-        built[path.stem] = render(path, parse_skill(path), header, parts, used)
+    built = {path.stem: render(path, load_skill(path), header) for path in sorted(skills_dir.glob("*.py"))}
     if not built:
-        raise SkillError(f"no skill sources in {source_dir / 'skills'}")
-    if unused := parts.keys() - used:
-        raise SkillError(f"parts no skill uses: {sorted(unused)}")
+        raise SkillError(f"no skill sources in {skills_dir}")
     return built
 
 
@@ -198,10 +136,11 @@ def write(built: dict[str, str], out_dir: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Build skills/<name>/SKILL.md from factory/skills/<name>.md and the shared factory/parts/.")
+        description="Build skills/<name>/SKILL.md from factory/skills/<name>.py and the components they use.")
     parser.add_argument("--check", action="store_true",
                         help="don't write; exit 1 if any built skill differs from skills/")
-    parser.add_argument("--source", type=Path, default=REPO / "factory", help="factory directory (default: %(default)s)")
+    parser.add_argument("--source", type=Path, default=FACTORY / "skills",
+                        help="directory of skill modules (default: %(default)s)")
     parser.add_argument("--rules", type=Path, default=REPO / "rules", help="rules directory (default: %(default)s)")
     parser.add_argument("--out", type=Path, default=REPO / "skills", help="skills directory (default: %(default)s)")
     args = parser.parse_args()

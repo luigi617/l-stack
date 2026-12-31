@@ -4,8 +4,9 @@
 
 | Path | What |
 |---|---|
-| `factory/skills/<name>.md` | Skill sources. Edit these, never `skills/`. |
-| `factory/parts/*.md` | Shared blocks the factory puts into skills. |
+| `factory/skills/<name>.py` | Skill sources, one Python module per skill. Edit these, never `skills/`. |
+| `factory/components/*.py` | Shared components: functions that return steps, sections, or prose. |
+| `factory/model.py` | The blocks skills are made of (`Text`, `Step`, `Steps`, `Section`, `Skill`) and how they render. |
 | `factory/build` | Builds every `skills/<name>/SKILL.md` from the sources and `rules/` (Python 3.15). |
 | `skills/<name>/SKILL.md` | Built skills, committed because the plugin ships them. |
 | `rules/*.md` | Always-on rules. |
@@ -40,45 +41,66 @@ else, and replaces dangling links, which is what you get after moving the repo.
 
 ## Skill factory
 
-`factory/build` writes all of `skills/`. Each skill is built from
-`factory/skills/<name>.md`: a TOML block with `title` and `description`, then the
-markdown body.
+`factory/build` writes all of `skills/`. Each skill is a Python module,
+`factory/skills/<name>.py`, that builds `skill = Skill(...)` from blocks and
+components:
 
-```markdown
-+++
-title = "find what matters in code and docs"
-description = "Review code changes or documents... Use when the user asks to review..."
-+++
+```python
+from model import Section, Skill, Step, Steps, Text
+from components.subagents import fresh_subagent
 
-Goal: findings the author should act on, ranked by severity.
-
-{{ fresh-subagent }}
-
-## Steps
-...
+skill = Skill(
+    title="find what matters in code and docs",
+    description="Review code changes or documents... Use when the user asks to review...",
+    body=[
+        Text("Goal: findings the author should act on, ranked by severity."),
+        fresh_subagent(),
+        Section("Steps", Steps(
+            Step("""
+                **Get the target and context.**
+                - Code: the diff ...
+                """),
+            ...
+        )),
+    ],
+)
 ```
+
+- **Blocks** (`factory/model.py`): `Text` is any markdown, `Section` is a `## `
+  heading with blocks under it, and `Steps` numbers its `Step`s, so adding or
+  removing one renumbers the rest. Prose is dedented, so it can be indented to
+  match the code.
+- **Components** are plain functions that return blocks, a list of blocks, or
+  prose. Shared ones live in `factory/components/`: building blocks meant for any
+  skill (like the subagent wrappers), and text that several skills repeat. Move
+  repeated text into a component once a third skill needs it; until then it stays
+  in the skill's module.
+- **t-strings** put components inside prose: in `Step(t"""...{verify_bullets()}...""")`
+  a multi-line value is indented to match its line. A `Step` or `Section` value
+  becomes a reference that renders as `step 3` or `"Section heading"`, and the
+  build fails if it points outside the skill.
 
 The built `SKILL.md` gets the frontmatter (`name` comes from the file name, and
 the description is quoted when YAML needs it), a `# <name> — <title>` heading, a
 line that points to every rule in `rules/` at its installed path
-(`~/.claude/rules/l-stack-<rule>.md`, or `~/.codex/AGENTS.md`), and then the body,
-with each `{{ part }}` line replaced by `factory/parts/<part>.md`. Since that line
-names each rule, run `factory/build` after adding or removing a rule.
+(`~/.claude/rules/l-stack-<rule>.md`, or `~/.codex/AGENTS.md`), and then the
+rendered body. Since that line names each rule, run `factory/build` after adding
+or removing a rule.
 
-| Part | What it adds |
-|---|---|
-| `fresh-subagent` | Run the skill in a new, unbiased subagent, or do it yourself if you are one or have none. |
-| `parallel-subagents` | Run independent items in parallel subagents and merge the results. |
-
-The factory won't build when a source has unknown fields, a `title` or
-`description` that isn't one trimmed line, a description that doesn't say when to
-use the skill, a `# ` heading, no `## Steps` section, an unknown part marker or
-one that isn't alone and unindented on its line, or a result over 500 lines. It
-also stops when a part isn't used by any skill, or a part has a `# ` heading or a
-`{{ part }}` marker. Code blocks, at any indent, and inline code are copied as-is:
-a `# ` or `{{ part }}` inside one is left alone. A code block that's never closed
-is an error. A skill whose source is deleted gets its `skills/` folder removed,
-unless the folder holds other files; then the build stops and you remove it by hand.
+The factory won't build when a module fails to load or doesn't define `skill`, the
+file name isn't a valid skill name, `title` or `description` isn't one trimmed line,
+the description doesn't say when to use the skill, `body` isn't a list, a section
+heading isn't a one-line string, or a `Text`, `Step` or `Section` is empty. It also
+stops when the skill doesn't have exactly one `Steps` directly inside
+`Section("Steps", ...)`, a "Steps" section holds something else, a `Step` sits
+outside `Steps`, a section is nested, a block is used twice, a block is put in an
+f-string or `str.format` (use a t-string), plain prose has `{value}` (a t-string
+missing its `t`), the body has a `# ` heading outside code blocks, a code block is
+never closed, a reference points outside the skill, or the result is over 500 lines.
+Errors name the source line or the block. Nothing checks for a component no skill
+uses; delete it when its last user goes. A skill whose source is deleted gets its
+`skills/` folder removed, unless the folder holds other files; then the build stops
+and you remove it by hand. The build writes no `__pycache__`.
 
 ```bash
 factory/build            # rebuild skills/

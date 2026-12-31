@@ -7,7 +7,9 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FACTORY = os.path.join(REPO, "factory", "build")
 DESCRIPTION = "Do a thing. Use when the user asks for the thing."
-BODY = "Intro.\n\n## Steps\n\n1. Do it.\n"
+IMPORTS = "from model import Section, Skill, Step, Steps, Text\n"
+BODY = '[Text("Intro."), Section("Steps", Steps(Step("Do it.")))]'
+RENDERED_BODY = "Intro.\n\n## Steps\n\n1. Do it.\n"
 RULES_LINE = ("> **Follow the l-stack rules throughout this skill:** `~/.claude/rules/l-stack-personal.md` "
               "and `~/.claude/rules/l-stack-universal.md` (in Codex, `~/.codex/AGENTS.md`). Read them first "
               "if they aren't already in context; where they conflict with the steps below, they win.")
@@ -18,35 +20,39 @@ def setUpModule():
         raise RuntimeError("python3.15 is required to run factory/build; install it to run these tests")
 
 
-def source(title="do things", description=DESCRIPTION, body=BODY, extra=""):
-    return f'+++\ntitle = "{title}"\ndescription = "{description}"\n{extra}+++\n\n{body}'
+def source(body=BODY, title="do things", description=DESCRIPTION, before=""):
+    return f"{IMPORTS}{before}\nskill = Skill(title={title!r}, description={description!r}, body={body})\n"
 
 
 class FactoryTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.src = os.path.join(tmp.name, "factory")
+        self.src = os.path.join(tmp.name, "skills-src")
         self.out = os.path.join(tmp.name, "skills")
         self.rules = os.path.join(tmp.name, "rules")
-        os.makedirs(os.path.join(self.src, "skills"))
-        os.makedirs(os.path.join(self.src, "parts"))
-        os.makedirs(self.out)
-        os.makedirs(self.rules)
+        for path in (self.src, self.out, self.rules):
+            os.makedirs(path)
         for rule in ("universal.md", "personal.md"):
             open(os.path.join(self.rules, rule), "w").close()
 
-    def write(self, rel, text):
-        with open(os.path.join(self.src, rel), "w", encoding="utf-8") as f:
+    def write(self, name, text):
+        with open(os.path.join(self.src, name), "w", encoding="utf-8") as f:
             f.write(text)
 
-    def built(self, name):
+    def built(self, name="demo"):
         with open(os.path.join(self.out, name, "SKILL.md"), encoding="utf-8") as f:
             return f.read()
 
     def run_factory(self, *args):
         return subprocess.run([FACTORY, "--source", self.src, "--rules", self.rules, "--out", self.out, *args],
                               capture_output=True, text=True, timeout=30)
+
+    def build_ok(self, text):
+        self.write("demo.py", text)
+        r = self.run_factory()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return self.built()
 
     def assert_rejected(self, message):
         r = self.run_factory()
@@ -55,115 +61,188 @@ class FactoryTest(unittest.TestCase):
         self.assertEqual(os.listdir(self.out), [])
 
     def test_builds_whole_skill(self):
-        self.write("skills/demo.md", source())
-        r = self.run_factory()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.built("demo"), f"---\nname: demo\ndescription: {DESCRIPTION}\n---\n\n"
-                                             f"# demo — do things\n\n{RULES_LINE}\n\n{BODY}")
+        self.assertEqual(self.build_ok(source()), f"---\nname: demo\ndescription: {DESCRIPTION}\n---\n\n"
+                                                  f"# demo — do things\n\n{RULES_LINE}\n\n{RENDERED_BODY}")
 
-    def test_expands_parts(self):
-        self.write("parts/shared.md", "## Shared\n\nShared text.\n")
-        self.write("skills/demo.md", source(body="{{ shared }}\n\n" + BODY))
-        self.assertEqual(self.run_factory().returncode, 0)
-        self.assertIn(f"{RULES_LINE}\n\n## Shared\n\nShared text.\n\nIntro.\n\n## Steps", self.built("demo"))
+    def test_numbers_steps_and_indents_their_lines(self):
+        body = '''[Section("Steps", Steps(
+            Step("""
+                **First.** Line one
+                goes on.
+                - a bullet
+                """),
+            Step("**Second.**"),
+        ))]'''
+        built = self.build_ok(source(body))
+        self.assertIn("## Steps\n\n1. **First.** Line one\n   goes on.\n   - a bullet\n2. **Second.**\n", built)
 
-    def test_quotes_description_yaml_would_misread(self):
-        self.write("skills/demo.md", source(description="Fix: a bug. Use when it breaks."))
-        self.assertEqual(self.run_factory().returncode, 0)
-        self.assertIn('description: "Fix: a bug. Use when it breaks."\n', self.built("demo"))
+    def test_components_compose_and_indent_multiline_values(self):
+        before = '''
+def shared_bullets():
+    return """
+        - one
+        - two"""
+
+def wrapped(*steps):
+    return [Text("Wrapped:"), Section("Steps", Steps(*steps))]
+'''
+        body = '''wrapped(Step(t"""
+            **Do it.**
+            {shared_bullets()}
+            """))'''
+        built = self.build_ok(source(body, before=before))
+        self.assertIn("Wrapped:\n\n## Steps\n\n1. **Do it.**\n   - one\n   - two\n", built)
+
+    def test_references_render_as_step_numbers_and_headings(self):
+        before = '''
+gather = Step("**Gather.**")
+notes = Section("Notes", Text("Some notes."))
+'''
+        body = '''[notes, Section("Steps", Steps(
+            Step("**Frame.**"), gather, Step(t"**Check.** Redo {gather}; see {notes}."),
+        ))]'''
+        self.assertIn('3. **Check.** Redo step 2; see "Notes".', self.build_ok(source(body, before=before)))
+
+    def test_steps_from_ten_on_indent_under_their_text(self):
+        steps = ", ".join(f'Step("**Step {n}.**\\n- detail")' for n in range(1, 11))
+        built = self.build_ok(source(f'[Section("Steps", Steps({steps}))]'))
+        self.assertIn("9. **Step 9.**\n   - detail\n10. **Step 10.**\n    - detail\n", built)
+
+    def test_values_on_indented_lines_and_blank_lines(self):
+        before = '''
+def two_paragraphs():
+    return """
+        first
+
+        second"""
+'''
+        body = '''[Section("Steps", Steps(Step(t"""
+            **Do it.**
+            - top
+              - {two_paragraphs()}
+            """)))]'''
+        self.assertIn("1. **Do it.**\n   - top\n     - first\n\n       second\n", self.build_ok(source(body, before=before)))
+
+    def test_nested_t_string_can_hold_a_reference(self):
+        before = '''
+gather = Step("**Gather.**")
+
+def recheck(step):
+    return t"Redo {step} if anything changed."
+'''
+        body = '''[Section("Steps", Steps(gather, Step(t"**Check.** {recheck(gather)}")))]'''
+        self.assertIn("2. **Check.** Redo step 1 if anything changed.", self.build_ok(source(body, before=before)))
+
+    def test_rejects_a_reference_outside_the_skill(self):
+        before = 'elsewhere = Step("**Not in this skill.**")\nnotes = Section("Notes", Text("x"))\n'
+        self.write("demo.py", source(f'[Section("Steps", Steps(Step(t"See {{elsewhere}}.")))]', before=before))
+        self.assert_rejected('a reference points to Step "**Not in this skill.**", which isn\'t in this skill')
+        self.write("demo.py", source(f'[Section("Steps", Steps(Step(t"See {{notes}}.")))]', before=before))
+        self.assert_rejected('a reference points to section "Notes", which isn\'t in this skill')
+
+    def test_line_with_only_an_empty_value_is_dropped(self):
+        body = '''[Section("Steps", Steps(Step(t"""
+            **Go.**
+            {""}
+            - after
+            """)))]'''
+        self.assertIn("1. **Go.**\n   - after\n", self.build_ok(source(body)))
 
     def test_quotes_descriptions_yaml_would_misread(self):
-        quoted = ["Fix: a bug. Use when", "a # b, use when", "`x` when", "- when", "Use when:"]
-        for description in quoted:
+        for description in ["Fix: a bug. Use when", "a # b, use when", "`x` when", "- when", "Use when:"]:
             with self.subTest(description=description):
-                self.write("skills/demo.md", source(description=description))
-                self.assertEqual(self.run_factory().returncode, 0)
-                self.assertIn(f'description: "{description}"\n', self.built("demo"))
-
-    def test_rejects_multiline_or_padded_fields(self):
-        cases = [("description", '"""Line one.\nUse when two."""'), ("description", '" Use when padded."'),
-                 ("title", '"a\\tb"'), ("title", '"""two\nlines"""')]
-        for field, toml_value in cases:
-            fields = {"title": '"do things"', "description": f'"{DESCRIPTION}"', field: toml_value}
-            header = "".join(f"{key} = {value}\n" for key, value in fields.items())
-            with self.subTest(field=field, value=toml_value):
-                self.write("skills/demo.md", f"+++\n{header}+++\n\n{BODY}")
-                self.assert_rejected(f"{field} must be a one-line string")
+                built = self.build_ok(source(description=description))
+                self.assertIn(f'description: "{description}"\n', built)
+        built = self.build_ok(source(description='Fix: the "x" bug. Use when x.'))
+        self.assertIn("""description: 'Fix: the "x" bug. Use when x.'\n""", built)
 
     def test_leaves_code_blocks_alone(self):
-        fenced = "```bash\n# rebuild skills/\n{{ shared }}\n```\n\n~~~\n# also code\n~~~\n\n"
-        self.write("skills/demo.md", source(body=fenced + BODY))
-        r = self.run_factory()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(fenced, self.built("demo"))
+        body = '''[Text("""
+            ```bash
+            # rebuild skills/
+            ```
 
-    def test_leaves_nested_and_longer_code_blocks_alone(self):
-        nested = "1. Run it:\n     ```bash\n     echo \"${{ x }}\"\n     ```\n\n"
-        longer = "````markdown\n```python\n# not a heading\n```\n{{ still code }}\n````\n\n"
-        self.write("skills/demo.md", source(body=nested + longer + BODY))
-        r = self.run_factory()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(nested + longer, self.built("demo"))
+            1. Nested:
+                 ````markdown
+                 ```python
+                 # not a heading
+                 ```
+                 ````
+            """), Section("Steps", Steps(Step("Do it.")))]'''
+        built = self.build_ok(source(body))
+        self.assertIn("```bash\n# rebuild skills/\n```", built)
+        self.assertIn("     ```python\n     # not a heading\n     ```\n     ````", built)
 
-    def test_single_quotes_description_with_double_quotes(self):
-        self.write("skills/demo.md", source(description='Fix: the \\"x\\" bug. Use when x.'))
-        self.assertEqual(self.run_factory().returncode, 0)
-        self.assertIn("""description: 'Fix: the "x" bug. Use when x.'\n""", self.built("demo"))
-
-    def test_allows_braces_that_are_not_markers(self):
-        body = "Run `echo ${{ github.sha }}` in CI; `{{ shared }}` is a marker.\n\n"
-        self.write("skills/demo.md", source(body=body + BODY))
-        r = self.run_factory()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("${{ github.sha }}", self.built("demo"))
-
-    def test_rejects_bad_parts(self):
-        self.write("skills/demo.md", source(body="{{ bad }}\n\n" + BODY))
-        for text, message in [("# Title\n", "a part can't have a '# ' title"),
-                              ("{{ other }}\n", "a part can't use {{ part }} markers")]:
-            with self.subTest(text=text):
-                self.write("parts/bad.md", text)
+    def test_rejects_bad_sources(self):
+        steps = 'Section("Steps", Steps(Step("Do it.")))'
+        cases = {
+            "title must be a one-line string": source(title="two\nlines"),
+            "description must be a one-line string": source(description=" Use when padded."),
+            "description must say when": source(description="Do a thing."),
+            "needs YAML escaping": source(description="Fix: it's \"x\" when"),
+            "needs exactly one Steps block": source('[Text("Intro.")]'),
+            "can't have a '# ' title": source(f'[Text("# demo"), {steps}]'),
+            "a code block is never closed": source(f'[Text("```bash\\necho hi"), {steps}]'),
+            "expected a Block, got str": source(f'["just a string", {steps}]'),
+            "Steps takes one or more Step": source('[Section("Steps", Steps(Text("x")))]'),
+            "no conversions or format specs": source(f'[Text(t"{{DESCRIPTION!r}}"), {steps}]',
+                                                     before=f"DESCRIPTION = {DESCRIPTION!r}\n"),
+            "can't put a int in prose": source(f'[Text(t"{{3}}"), {steps}]'),
+            "isn't a t-string; add the t prefix": source(
+                f'[Text("Run {{check()}} first; `{{this}}` is code."), {steps}]'),
+            'Step "Stray." must be inside Steps': source(f'[Step("Stray."), {steps}]'),
+            'Step "Again." is used twice': source('[Section("Steps", Steps(STEP, STEP))]',
+                                                  before='STEP = Step("Again.")\n'),
+            "sections can't nest": source(f'[Section("Outer", Section("Inner", Text("x"))), {steps}]'),
+            "use a t-string to reference it": source(f'[Text(f"See {{STEP}}."), {steps}]',
+                                                     before='STEP = Step("x")\n'),
+            'Steps must be directly inside Section("Steps", ...)': source('[Steps(Step("a"))]'),
+            "a section heading must be a one-line str": source(f'[Section(t"Head", Text("x")), {steps}]'),
+            "a Text needs text": source(f'[Text(""), {steps}]'),
+            'section "Empty" needs at least one block': source(f'[Section("Empty"), {steps}]'),
+            'can\'t put a Text in prose: Text "x"': source(f'[Text(t"{{Text(\'x\')}}"), {steps}]'),
+            'Step "Redo {ref}." is used twice': source('[Section("Steps", Steps(STEP, STEP))]',
+                                                       before='ONE = Step("One.")\nSTEP = Step(t"Redo {ONE}.")\n'),
+            'a "Steps" section must hold the Steps': source(f'[Section("Steps", Text("x")), {steps}]'),
+            "body must be a list of blocks, got Section": source(steps),
+            "isn't a t-string": source(f'[Text(t"Use {{VALUE}}."), {steps}]', before='VALUE = "the {x}"\n'),
+            "must define `skill = Skill(...)`": IMPORTS,
+            "demo.py:2 failed to load": "\nraise ValueError('boom')\n",
+        }
+        for message, text in cases.items():
+            with self.subTest(message=message):
+                self.write("demo.py", text)
                 self.assert_rejected(message)
 
+    def test_error_names_the_source_line(self):
+        self.write("demo.py", source(f'[\n    Text("Run {{check()}} first."),\n    Section("Steps", Steps(Step("x")))]'))
+        self.assert_rejected("demo.py:4: {check()} looks like a value")
+
+    def test_error_names_the_source_line_with_relative_source(self):
+        self.write("demo.py", source(f'[\n    Text("Run {{check()}} first."),\n    Section("Steps", Steps(Step("x")))]'))
+        r = subprocess.run([FACTORY, "--source", os.path.basename(self.src), "--rules", self.rules, "--out", self.out],
+                           capture_output=True, text=True, timeout=30, cwd=os.path.dirname(self.src))
+        self.assertIn("demo.py:4: {check()} looks like a value", r.stderr)
+
+    def test_rejects_bad_file_name(self):
+        self.write("Demo_Skill.py", source())
+        self.assert_rejected("the file name is the skill name")
+
+    def test_rejects_missing_rules(self):
+        for rule in os.listdir(self.rules):
+            os.remove(os.path.join(self.rules, rule))
+        self.write("demo.py", source())
+        self.assert_rejected("no rules in")
+
     def test_build_keeps_unchanged_files(self):
-        self.write("skills/demo.md", source())
-        self.assertEqual(self.run_factory().returncode, 0)
+        self.build_ok(source())
         target = os.path.join(self.out, "demo", "SKILL.md")
         os.utime(target, (0, 0))
         self.assertEqual(self.run_factory().returncode, 0)
         self.assertEqual(os.stat(target).st_mtime, 0)
 
-    def test_rejects_bad_sources(self):
-        cases = {
-            "unknown fields ['tags']": source(extra='tags = ["x"]\n'),
-            "description must say when": source(description="Do a thing."),
-            "needs a '## Steps' section": source(body="Intro.\n"),
-            "can't have a '# ' title": source(body="# demo\n\n" + BODY),
-            "no part named 'missing'": source(body="{{ missing }}\n\n" + BODY),
-            "alone on its own line": source(body="See {{ rules }}.\n\n" + BODY),
-            "must start with a +++ TOML block": BODY,
-            "needs YAML escaping": source(description='Fix: it\'s \\"x\\" when'),
-            "a code block is never closed": source(body=BODY + "\n```bash\necho hi\n"),
-        }
-        for message, text in cases.items():
-            with self.subTest(message=message):
-                self.write("skills/demo.md", text)
-                self.assert_rejected(message)
-
-    def test_rejects_missing_rules(self):
-        for rule in os.listdir(self.rules):
-            os.remove(os.path.join(self.rules, rule))
-        self.write("skills/demo.md", source())
-        self.assert_rejected("no rules in")
-
-    def test_rejects_unused_part(self):
-        self.write("parts/orphan.md", "Nobody uses me.\n")
-        self.write("skills/demo.md", source())
-        self.assert_rejected("parts no skill uses: ['orphan']")
-
     def test_check_reports_stale_and_orphan_skills(self):
-        self.write("skills/demo.md", source())
-        self.assertEqual(self.run_factory().returncode, 0)
+        self.build_ok(source())
         self.assertEqual(self.run_factory("--check").returncode, 0)
         with open(os.path.join(self.out, "demo", "SKILL.md"), "a", encoding="utf-8") as f:
             f.write("hand edit\n")
@@ -175,7 +254,7 @@ class FactoryTest(unittest.TestCase):
         self.assertIn("orphan/SKILL.md has no source", r.stderr)
 
     def test_build_removes_nothing_when_any_orphan_holds_other_files(self):
-        self.write("skills/demo.md", source())
+        self.write("demo.py", source())
         for name in ("a-orphan", "b-orphan"):
             os.makedirs(os.path.join(self.out, name))
             open(os.path.join(self.out, name, "SKILL.md"), "w").close()
@@ -186,17 +265,25 @@ class FactoryTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.out, "a-orphan", "SKILL.md")))
 
     def test_build_removes_skill_without_source(self):
-        self.write("skills/demo.md", source())
         os.makedirs(os.path.join(self.out, "gone"))
         open(os.path.join(self.out, "gone", "SKILL.md"), "w").close()
-        self.assertEqual(self.run_factory().returncode, 0)
+        self.build_ok(source())
         self.assertEqual(os.listdir(self.out), ["demo"])
+
+    def test_writes_no_bytecode(self):
+        def bytecode_files():
+            return {os.path.join(d, f) for top in (os.path.join(REPO, "factory"), self.src)
+                    for d, _, files in os.walk(top) for f in files if f.endswith(".pyc")}
+        before = bytecode_files()
+        self.build_ok(source('[Section("Steps", Steps(Step("x")))]',
+                             before="from components.subagents import parallel_subagents\n"))
+        self.assertEqual(bytecode_files() - before, set())
 
 
 class RepoSkillsTest(unittest.TestCase):
     def test_skills_match_factory_output(self):
         r = subprocess.run([FACTORY, "--check"], capture_output=True, text=True, timeout=30)
-        self.assertEqual(r.returncode, 0, "edit factory/skills/, not skills/, then run factory/build\n" + r.stderr)
+        self.assertEqual(r.returncode, 0, "edit factory/, not skills/, then run factory/build\n" + r.stderr)
 
 
 if __name__ == "__main__":

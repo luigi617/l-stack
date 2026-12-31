@@ -1,5 +1,20 @@
-from model import Section, Skill, Step, Steps, Text
-from components.subagents import fresh_subagent
+from model import Section, Skill, Step, Text
+from components.subagents import in_fresh_subagent
+
+output = Section("Output", Text("""
+    For each finding, most severe first:
+
+    - **[severity] location** (`path:line` or section) — the problem
+    - Why it matters: concrete failure scenario (input/state → bad outcome)
+    - Suggested fix (brief)
+
+    Then, if any, a **Design concerns** section: problems whose real fix is a design
+    change rather than a patch, each with the issue and the suggested direction.
+
+    Severity: `blocker` (bug, security, data loss) · `major` (likely problem, missing
+    tests) · `minor` · `nit`. End with a one-line verdict (ready / ready with fixes /
+    needs rework). Say so plainly if you found nothing significant.
+    """))
 
 skill = Skill(
     title="find what matters in code and docs",
@@ -8,11 +23,7 @@ skill = Skill(
         Text("""
         Goal: findings the author should act on, ranked by severity. Not a rewrite.
         """),
-        fresh_subagent(),
-        Text("""
-        The target is the diff, PR/CR, branch, file, or doc to review.
-        """),
-        Section("Steps", Steps(
+        in_fresh_subagent(
             Step("""
                 **Get the target and context.**
                 - Code: the diff (`git diff`, PR/CR), plus surrounding code needed to judge it —
@@ -78,22 +89,8 @@ skill = Skill(
                   design itself is off: don't report it as a fix. List it under **Design
                   concerns** with a short note on what should be rethought.
                 """),
-        )),
-        Section("Output",
-            Text("""
-            For each finding, most severe first:
-
-            - **[severity] location** (`path:line` or section) — the problem
-            - Why it matters: concrete failure scenario (input/state → bad outcome)
-            - Suggested fix (brief)
-
-            Then, if any, a **Design concerns** section: problems whose real fix is a design
-            change rather than a patch, each with the issue and the suggested direction.
-
-            Severity: `blocker` (bug, security, data loss) · `major` (likely problem, missing
-            tests) · `minor` · `nit`. End with a one-line verdict (ready / ready with fixes /
-            needs rework). Say so plainly if you found nothing significant.
-            """),
+            target="the diff, PR/CR, branch, file, or doc to review",
+            output=output,
         ),
     ],
 )

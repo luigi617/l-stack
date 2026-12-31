@@ -1,6 +1,8 @@
 from model import Section, Skill, Step, Steps, Text
 from components.subagents import parallel_subagents
 
+parallel = parallel_subagents()
+
 skill = Skill(
     title="deep research",
     description="Deep, multi-source research on a question — plan sub-questions, search widely (web, internal docs, code), cross-check claims, and deliver a cited report with confidence levels. Use when the user asks to research, investigate, deep dive, compare options, survey the state of the art, or do deep research on a topic.",
@@ -8,7 +10,7 @@ skill = Skill(
         Text("""
         Goal: an answer you can defend, where every key claim traces to a source.
         """),
-        parallel_subagents(),
+        parallel,
         Section("Steps", Steps(
             Step("""
                 **Frame the question.**
@@ -21,7 +23,7 @@ skill = Skill(
                 note the likely best source types (official docs, specs, papers, code, internal
                 wikis/tickets, benchmarks, issue trackers, changelogs).
                 """),
-            Step("""
+            Step(t"""
                 **Gather — go wide, then deep.**
                 - Use every source you have access to: web search/fetch, internal search and
                   wikis (use the authenticated internal tools for internal URLs), code search,
@@ -30,9 +32,9 @@ skill = Skill(
                   over secondary ones (blogs, forums, AI summaries). Record each source's date.
                 - Run several queries per sub-question with different phrasing and terms.
                 - Aim for breadth: typically 5–10 sub-questions and 20+ sources.
-                - Run sub-questions in parallel subagents, as described above, each returning
-                  findings with sources; then do a second round targeting the gaps and
-                  contradictions from round one.
+                - Run sub-questions in parallel subagents, each returning findings with sources
+                  (see {parallel}); then do a second round
+                  targeting the gaps and contradictions from round one.
                 - Keep notes as you go: claim → source → date → confidence.
                 """),
             Step("""

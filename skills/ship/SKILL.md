@@ -15,8 +15,10 @@ PR/CR unless they already said to in this request.
 1. **Survey the change.** `git status`, `git diff` (staged + unstaged), current branch,
    upstream. Make sure you know every file that's about to go out.
 2. **Pre-flight checks** — stop and report if any fail:
-   - `l-stack-verify` passes (build, typecheck, lint, tests). A `SKIP` means that
-     check didn't run: install the tool, or report it as not run.
+   - Run `l-stack-verify`: it runs the build, typecheck, lint, and tests and prints
+     only a summary plus failing lines; read the full log it points to only if the
+     excerpt isn't enough. A `SKIP` means that check didn't run: install the tool,
+     or report it as not run. It must pass.
    - `l-stack-comment-lint` reports nothing (comment rules from `personal.md`).
    - No secrets, credentials, `.env`, large binaries, or debug leftovers
      (`console.log`, `print`, `TODO remove`, commented-out blocks) in the diff.

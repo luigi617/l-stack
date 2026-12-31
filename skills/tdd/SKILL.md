@@ -29,8 +29,10 @@ Never change production code before a test reproduces the bug.
    refactors; note them for later instead.
 6. **Verify.**
    - Re-run the new test → passes.
-   - Run `l-stack-verify` (build, typecheck, lint, full tests; prints only a summary
-     and failing lines) → no new failures.
+   - Run `l-stack-verify`: it runs the build, typecheck, lint, and tests and prints
+     only a summary plus failing lines; read the full log it points to only if the
+     excerpt isn't enough. A `SKIP` means that check didn't run: install the tool,
+     or report it as not run. The full suite must have no new failures.
 7. **Check for siblings.** Search for the same pattern elsewhere; report other
    occurrences (fix only if in scope).
 

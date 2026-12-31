@@ -1,4 +1,5 @@
 from model import Section, Skill, Step, Steps, Text
+from components.verify import verify_bullet
 
 skill = Skill(
     title="test-driven bug fix",
@@ -34,11 +35,10 @@ skill = Skill(
                 **Green — minimal fix.** Smallest change that makes the test pass. No drive-by
                 refactors; note them for later instead.
                 """),
-            Step("""
+            Step(t"""
                 **Verify.**
                 - Re-run the new test → passes.
-                - Run `l-stack-verify` (build, typecheck, lint, full tests; prints only a summary
-                  and failing lines) → no new failures.
+                {verify_bullet("The full suite must have no new failures.")}
                 """),
             Step("""
                 **Check for siblings.** Search for the same pattern elsewhere; report other

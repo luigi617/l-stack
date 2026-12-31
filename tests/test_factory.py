@@ -133,6 +133,30 @@ def recheck(step):
         body = '''[Section("Steps", Steps(gather, Step(t"**Check.** {recheck(gather)}")))]'''
         self.assertIn("2. **Check.** Redo step 1 if anything changed.", self.build_ok(source(body, before=before)))
 
+    def test_shared_subagent_components(self):
+        before = '''
+from components.subagents import in_fresh_subagent, parallel_subagents
+
+parallel = parallel_subagents()
+'''
+        body = '''[parallel, in_fresh_subagent(Step(t"**Split.** Run each part in parallel (see {parallel})."),
+                                     target="the thing", output=Section("Report", Text("What was done.")))]'''
+        built = self.build_ok(source(body, before=before))
+        self.assertIn("## Run it in a fresh subagent\n\nThis skill runs in its own new subagent", built)
+        self.assertIn('follow this skill\'s Steps and its "Report" section', built)
+        self.assertTrue(built.endswith("## Report\n\nWhat was done.\n"))
+        self.assertIn("The target is the thing.\n\n## Steps\n\n1. **Split.** Run each part in parallel "
+                      '(see "Run independent work in parallel subagents").', built)
+
+    def test_verify_bullet_ends_with_the_goal(self):
+        before = "from components.verify import verify_bullet\n"
+        built = self.build_ok(source('''[Section("Steps", Steps(Step(t"""
+            **Check.**
+            {verify_bullet("It must pass.")}
+            """)))]''', before=before))
+        self.assertIn("1. **Check.**\n   - Run `l-stack-verify`: it runs the build", built)
+        self.assertIn("     or report it as not run. It must pass.\n", built)
+
     def test_rejects_a_reference_outside_the_skill(self):
         before = 'elsewhere = Step("**Not in this skill.**")\nnotes = Section("Notes", Text("x"))\n'
         self.write("demo.py", source(f'[Section("Steps", Steps(Step(t"See {{elsewhere}}.")))]', before=before))

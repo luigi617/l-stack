@@ -1,4 +1,11 @@
 from model import Section, Skill, Step, Steps, Text
+from components.verify import verify_bullet
+
+verify = Step(t"""
+    **Verify.**
+    {verify_bullet("Fix anything that fails.")}
+    - If it's runnable (CLI, service, UI), exercise it for real once.
+    """)
 
 skill = Skill(
     title="build a feature or change",
@@ -34,14 +41,8 @@ skill = Skill(
                 - Add tests alongside existing ones: happy path, edge cases, error cases.
                 - Test behavior, not implementation details.
                 """),
-            Step("""
-                **Verify.** Run `l-stack-verify` (it detects and runs build, typecheck, lint, and
-                tests, and prints only a summary plus failing lines). Read the full log it points to
-                only if the excerpt isn't enough. A `SKIP` means that check didn't run: install the
-                tool, or report it as not run. If it's runnable (CLI, service, UI), exercise it
-                for real once.
-                """),
-            Step("""
+            verify,
+            Step(t"""
                 **Review → fix loop.** Repeat until a review round comes back clean:
                 1. **Review.** Run the `review` skill on the current diff, giving it the
                    requirement. The skill starts a fresh subagent for every review, so each round
@@ -49,7 +50,7 @@ skill = Skill(
                 2. **Triage.** Fix every finding the review reports. If you think a finding is
                    wrong, check it against the code; only skip it if you can show why, and note
                    the reason.
-                3. **Fix and re-verify.** Apply the fixes, then re-run `l-stack-verify`.
+                3. **Fix and re-verify.** Apply the fixes, then re-run `l-stack-verify` ({verify}).
                 4. **Repeat** with a new review subagent on the updated diff.
                 - **Stop** when a round reports no findings (nits the reviewer marks optional are fine).
                 - **Safety cap:** after 5 rounds, or if rounds keep raising the same issues or

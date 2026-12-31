@@ -46,22 +46,23 @@ else, and replaces dangling links, which is what you get after moving the repo.
 components:
 
 ```python
-from model import Section, Skill, Step, Steps, Text
-from components.subagents import fresh_subagent
+from model import Section, Skill, Step, Text
+from components.subagents import in_fresh_subagent
 
 skill = Skill(
     title="find what matters in code and docs",
     description="Review code changes or documents... Use when the user asks to review...",
     body=[
         Text("Goal: findings the author should act on, ranked by severity."),
-        fresh_subagent(),
-        Section("Steps", Steps(
+        in_fresh_subagent(
             Step("""
                 **Get the target and context.**
                 - Code: the diff ...
                 """),
             ...
-        )),
+            target="the diff, PR/CR, branch, file, or doc to review",
+            output=Section("Output", Text("...")),
+        ),
     ],
 )
 ```
@@ -72,13 +73,19 @@ skill = Skill(
   match the code.
 - **Components** are plain functions that return blocks, a list of blocks, or
   prose. Shared ones live in `factory/components/`: building blocks meant for any
-  skill (like the subagent wrappers), and text that several skills repeat. Move
-  repeated text into a component once a third skill needs it; until then it stays
-  in the skill's module.
-- **t-strings** put components inside prose: in `Step(t"""...{verify_bullets()}...""")`
+  skill (like the subagent wrappers), and any text a second skill needs. Text only
+  one skill uses stays in that skill's module, as a named block when other parts
+  of the skill refer to it.
+- **t-strings** put components inside prose: in `Step(t"""...{verify_bullet("It must pass.")}...""")`
   a multi-line value is indented to match its line. A `Step` or `Section` value
   becomes a reference that renders as `step 3` or `"Section heading"`, and the
   build fails if it points outside the skill.
+
+| Component | What it gives a skill |
+|---|---|
+| `in_fresh_subagent(*steps, target=..., output=...)` (`subagents.py`) | The skill's `## Steps` and its output section, run by a new subagent that hasn't seen the conversation, or by you if you are that subagent or have none. |
+| `parallel_subagents()` (`subagents.py`) | A section on running independent items in parallel subagents; reference it from the step that does. |
+| `verify_bullet(goal)` (`verify.py`) | How to run `l-stack-verify`, what counts as done (`goal`), and what a `SKIP` means. |
 
 The built `SKILL.md` gets the frontmatter (`name` comes from the file name, and
 the description is quoted when YAML needs it), a `# <name> — <title>` heading, a
